@@ -1,18 +1,29 @@
 # mod-d2r
 
-Mod de uso pessoal e offline para Diablo II: Resurrected.
+A personal, offline mod for Diablo II: Resurrected.
 
-| Parte | Estado |
-|---|---|
-| [Alvo do Mapa](plugins/alvo/LEIAME.md): trava um lugar do mapa e mostra um indicador | Compilado; falta testar no jogo |
-| Visual novo do mapa (`previas/mapa-estilos.png`) | Prévia; falta escolher o estilo padrão |
-| Tema de Natal | Prévia do mapa |
+| Component | What it does | Status |
+|---|---|---|
+| [Map Target](plugins/map-target/README.md) | Locks a place on the automap and shows an on-screen indicator to it | Built; not tested in the game yet |
+| [Automap tool](tools/automap/README.md) | Rebuilds the automap icons in a clean, readable style | Tested with sample data; needs your extracted game files |
 
-A DLL pronta fica em `pronto/`. Para recompilar: `plugins/alvo/compilar.sh`.
+![Map Target in a simulated scene](docs/images/map-target-simulated.png)
 
-Não coloque aqui arquivos extraídos do jogo: eles pertencem à Blizzard.
+## Layout
 
-## Créditos
-O plugin usa o [D2RLoader Plugin SDK](https://github.com/D2RLoader/PluginSDK), sob a [licença MIT](plugins/alvo/LICENCA-SDK.txt).
+```
+plugins/   D2RLoader plugins (C++20), each with its source, tests and build script
+tools/     Python tools that generate mod files
+dist/      Built files, ready to install
+docs/      Images for the documentation
+```
 
-Projeto de fã, sem vínculo com a Blizzard Entertainment.
+## Game files
+
+Do not commit files extracted from the game, or images made from them. They belong to Blizzard Entertainment.
+
+## Credits
+
+Map Target uses the [D2RLoader Plugin SDK](https://github.com/D2RLoader/PluginSDK) under the [MIT license](THIRD_PARTY_NOTICES.txt).
+
+This is a fan project. It is not affiliated with or endorsed by Blizzard Entertainment.

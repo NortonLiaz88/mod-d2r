@@ -1,2 +1,8 @@
 build/
+__pycache__/
 *.zip
+
+# Files extracted from the game
+extracted/
+*.dc6
+pal.dat
