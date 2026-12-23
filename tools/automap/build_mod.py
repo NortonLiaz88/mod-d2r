@@ -18,7 +18,9 @@ from dc6 import Dc6, read_dc6, read_palette, write_dc6
 ICON_SHEETS = ("maximap.dc6", "maximaps.dc6")
 AUTOMAP_DIR = "data/global/ui/automap"
 PALETTE_PATH = "data/global/palette/act1/pal.dat"
-WAYPOINT_FRAME = 307  # the AutoMap column of the waypoints in objects.txt
+# Frame numbers come from the AutoMap column of objects.txt.
+WAYPOINT_FRAME = 307
+TREE_OF_INIFUSS_FRAME = 313
 ACT_SPECIFIC_COLORS = slice(225, 255)  # these palette entries change from act to act
 
 
@@ -60,6 +62,10 @@ def restyle(sheet: Dc6, palette: np.ndarray, waypoint_only: bool = False) -> int
             icon = clean_style.waypoint_icon(cell_h, cell_w)
         elif waypoint_only:
             continue
+        elif number == TREE_OF_INIFUSS_FRAME:
+            icon = clean_style.brighten(rgb, opaque)
+        elif cell_w < 16:  # the small sheet has too few pixels for the patterns
+            icon = clean_style.brighten(rgb, opaque, outline=False)
         else:
             icon = clean_style.clean_icon(rgb, opaque)
         result = to_palette(*icon, palette)[cell_h - height:, :width]

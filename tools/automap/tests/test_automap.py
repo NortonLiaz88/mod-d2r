@@ -63,22 +63,37 @@ class Dc6Test(unittest.TestCase):
 
 
 class CleanStyleTest(unittest.TestCase):
-    def test_wall_becomes_solid_with_a_bright_top(self):
+    def test_wall_becomes_solid_with_a_bright_top_and_a_shadow(self):
         for color in (GRAY, TAN):
             rgb, mask = clean_style.clean_icon(*wall_icon(color))
             tones = {tuple(int(v) for v in c) for c in rgb[mask]}
-            self.assertEqual(tones, {clean_style.RAMPS["neutral"][1], clean_style.RAMPS["neutral"][2]})
+            self.assertEqual(tones, {clean_style.RAMPS["neutral"][1], clean_style.RAMPS["neutral"][2], clean_style.OUTLINE})
             self.assertTrue(all(mask[21 + x // 2, x] and mask[22 + x // 2, x] for x in range(1, 11)))
 
-    def test_sparse_ground_becomes_a_full_tile(self):
-        rgb, mask = empty_icon()
+    def test_ground_types_look_different(self):
+        checker = np.add(*np.indices((32, 16))) % 2 == 0
+        dots = np.zeros((32, 16), bool)
+        dots[25::3, 2::4] = True
         diamond = clean_style.tile_diamond(32, 16)
-        mask[diamond] = (np.add(*np.indices((32, 16))) % 2 == 0)[diamond]
-        for color, family in ((GRAY, "neutral"), ((30, 40, 160), "blue")):
+        for pattern, color, expected in ((dots, GRAY, clean_style.DOTS), (checker, GRAY, clean_style.PAVED),
+                                         (dots, (30, 40, 160), clean_style.WATER)):
+            rgb, mask = empty_icon()
+            mask[diamond] = pattern[diamond]
             rgb[mask] = color
-            out, filled = clean_style.clean_icon(rgb, mask)
-            np.testing.assert_array_equal(filled, diamond)
-            self.assertEqual(tuple(out[28, 8]), clean_style.GROUND[family])
+            out, shown = clean_style.clean_icon(rgb, mask)
+            self.assertEqual({tuple(int(v) for v in c) for c in out[shown]}, {expected})
+            self.assertFalse(shown[~diamond].any())
+            self.assertLess(shown[diamond].mean(), 0.6)  # the game shows through
+
+    def test_river_bank_keeps_both_water_and_wall(self):
+        rgb, mask = wall_icon()
+        for y in range(26, 32):
+            for x in range(4, 14):
+                if (x + y) % 2:
+                    rgb[y, x], mask[y, x] = (30, 40, 160), True
+        out, shown = clean_style.clean_icon(rgb, mask)
+        tones = {tuple(int(v) for v in c) for c in out[shown]}
+        self.assertLessEqual({clean_style.WATER, clean_style.RAMPS["neutral"][1]}, tones)
 
     def test_ground_tiles_cover_the_map_without_gaps_or_overlap(self):
         cover = np.zeros((80, 160), int)
@@ -103,11 +118,12 @@ class CleanStyleTest(unittest.TestCase):
             out, _ = clean_style.clean_icon(rgb, mask)
             self.assertIn(tuple(int(v) for v in out[26, 4]), clean_style.RAMPS[family])
 
-    def test_detailed_icon_keeps_its_colors(self):
+    def test_drawing_is_brighter_and_outlined(self):
         rgb, mask = empty_icon()
         rgb[8:28, 3:13], mask[8:28, 3:13] = ORANGE, True
         out, outlined = clean_style.clean_icon(rgb, mask)
-        np.testing.assert_array_equal(out[mask], rgb[mask])
+        self.assertTrue((out[mask] >= rgb[mask]).all())
+        self.assertTrue((np.diff(out[mask].astype(int)) < 0).all())  # still orange
         self.assertEqual(tuple(out[7, 5]), clean_style.OUTLINE)
         self.assertEqual(outlined.sum() - mask.sum(), 2 * (20 + 10))
 
@@ -142,6 +158,12 @@ class BuildModTest(unittest.TestCase):
         self.assertEqual([f.pixels.shape for f in sheet.frames], [f.pixels.shape for f in self.sheet.frames])
         self.assertFalse(np.array_equal(sheet.frames[0].pixels, self.sheet.frames[0].pixels))
         np.testing.assert_array_equal(sheet.frames[2].pixels, sheet.frames[0].pixels[14:, :12])
+
+    def test_small_icons_keep_their_shape(self):
+        pixels = self.sheet.frames[0].pixels[::2, ::2]
+        sheet = Dc6([Frame(pixels.copy()) for _ in range(2)])
+        build_mod.restyle(sheet, self.palette)
+        np.testing.assert_array_equal(sheet.frames[0].pixels != 0, pixels != 0)
 
     def test_waypoint_only_changes_nothing_else(self):
         changed = [not np.array_equal(a.pixels, b.pixels) for a, b in zip(self.built_sheet(waypoint_only=True).frames, self.sheet.frames)]

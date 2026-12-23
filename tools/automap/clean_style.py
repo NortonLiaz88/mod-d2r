@@ -1,39 +1,47 @@
 """The "clean" automap style: turns an original icon into a readable one.
 
-The original icons draw walls and ground as a checkerboard. That pattern separates
-them from objects such as doors and chests, which are drawn solid:
-- sparse ground becomes a filled diamond;
-- checkerboard walls become solid, with a bright top edge;
-- purple passages become green;
-- detailed icons keep their colors and get a dark outline.
+Each kind of tile gets its own look, so that they can be told apart at a glance:
+- ground and roads are faint dots, and bridges and paved floors are a dense pattern;
+- water is a blue pattern that lets the game show through;
+- walls and fences are light tan with a bright top edge;
+- tents, chests, shrines and other drawings keep their colors, but brighter;
+- purple passages become green.
+
+The original icons draw walls and ground as a checkerboard, and objects as solid drawings.
 """
 import numpy as np
 
 # Each ramp holds the shadow, the base and the highlight.
 RAMPS = {
-    "neutral": ((74, 92, 120), (120, 142, 174), (222, 232, 244)),
+    "neutral": ((116, 100, 60), (148, 128, 100), (252, 228, 164)),
     "orange": ((150, 92, 20), (240, 170, 40), (255, 222, 120)),
     "red": ((112, 34, 34), (178, 58, 52), (238, 122, 104)),
     "blue": ((30, 62, 120), (52, 108, 190), (120, 178, 240)),
     "green": ((26, 92, 56), (52, 160, 92), (130, 226, 160)),
     "purple": ((20, 120, 66), (52, 200, 112), (150, 245, 184)),  # passages, drawn green
 }
-GROUND = {"neutral": (52, 68, 92), "blue": (30, 62, 120), "red": (112, 34, 34)}
-OUTLINE = (12, 16, 24)
-WAYPOINT_COLORS = {"B": (56, 150, 255), "L": (190, 232, 255)}
+DOTS = (152, 112, 88)
+PAVED = (176, 136, 72)
+WATER = (52, 104, 224)
+OUTLINE = (12, 12, 14)
+WAYPOINT_COLORS = {"K": OUTLINE, "B": (40, 140, 255), "W": (235, 250, 255)}
 WAYPOINT_ART = (
-    "......B......",
-    "....BBBBB....",
-    "..BBB.L.BBB..",
-    "BBB..LLL..BBB",
-    "..BBB.L.BBB..",
-    "....BBBBB....",
-    "......B......",
+    ".......KK.......",
+    ".....KKBBKK.....",
+    "...KKBBBBBBKK...",
+    ".KKBBBBWWBBBBKK.",
+    "KBBBBWWWWWWBBBBK",
+    ".KKBBBBWWBBBBKK.",
+    "...KKBBBBBBKK...",
+    ".....KKBBKK.....",
+    ".......KK.......",
 )
 WAYPOINT_ART_SMALL = (
-    "...B...",
-    ".BBLBB.",
-    "...B...",
+    "..KKKK..",
+    ".KBWWBK.",
+    "KBWWWWBK",
+    ".KBWWBK.",
+    "..KKKK..",
 )
 
 
@@ -42,20 +50,29 @@ def clean_icon(rgb: np.ndarray, opaque: np.ndarray):
     if not opaque.any():
         return rgb, opaque
     families = color_families(rgb)
-    ground = _ground_family(families, opaque)
-    if ground:
-        diamond = tile_diamond(*opaque.shape)
-        return _fill(diamond, GROUND[ground]), diamond
-    if _is_detailed_icon(rgb, families, opaque):
-        return _outline(rgb, opaque)
-    return _solid_shape(rgb, families, opaque)
+    water = _water(rgb, opaque)
+    if _is_drawing(rgb, families, opaque, water):
+        return brighten(rgb, opaque)
+    pattern = _ground_pattern(families, opaque, water)
+    if pattern:
+        color, mask = pattern
+        return _fill(mask, color), mask
+    if water.sum() <= 0.2 * opaque.sum():
+        water = np.zeros_like(opaque)
+    return _wall(rgb, families, opaque & ~water, water.any())
+
+
+def brighten(rgb: np.ndarray, opaque: np.ndarray, outline: bool = True):
+    """Keeps a drawing as it is, but brighter and with an optional dark outline."""
+    bright = 255 * np.clip((rgb / 255) ** 0.72 * 1.12, 0, 1)
+    return _outline(bright.astype(np.uint8), opaque) if outline else (bright.astype(np.uint8), opaque)
 
 
 def waypoint_icon(height: int, width: int):
     """The new waypoint icon, which does not depend on the original."""
     art = WAYPOINT_ART if width >= 16 else WAYPOINT_ART_SMALL
     rgb, mask = np.zeros((height, width, 3), np.uint8), np.zeros((height, width), bool)
-    top, left = height - len(art) - (1 if width >= 16 else 0), (width - len(art[0])) // 2
+    top, left = height - len(art) , (width - len(art[0])) // 2
     for y, row in enumerate(art):
         for x, code in enumerate(row):
             if code != ".":
@@ -86,26 +103,51 @@ def color_families(rgb: np.ndarray) -> np.ndarray:
     return families
 
 
-def _ground_family(families, opaque):
-    """Returns the family of a road or water tile, or None for anything else."""
-    height, width = opaque.shape
-    names, counts = np.unique(families[opaque], return_counts=True)
-    name, share = names[counts.argmax()], counts.max() / counts.sum()
-    diamond, columns = tile_diamond(height, width), np.nonzero(opaque)[1]
-    sparse = 0.12 < opaque[diamond].mean() < 0.62 and _solid(opaque).sum() < opaque.sum() * 0.6
-    inside = (opaque & ~diamond).sum() <= width // 4
-    centered = np.ptp(columns) + 1 > width * 0.7 and abs(columns.mean() - (width - 1) / 2) < width * 0.12
-    return str(name) if name in GROUND and share > 0.85 and sparse and inside and centered else None
-
-
-def _is_detailed_icon(rgb, families, opaque):
-    """Chests, shrines, anvils: solid drawings with vivid or very bright parts."""
-    if _is_passage(families, opaque) or opaque.sum() <= opaque.shape[1] * 3:
+def _is_drawing(rgb, families, opaque, water):
+    """Tents, chests, rocks: solid drawings, unlike thin fences and checkerboard walls."""
+    count, width = opaque.sum(), opaque.shape[1]
+    if _is_passage(families, opaque):
         return False
-    colors = rgb[opaque].astype(int)
-    vivid = ((families[opaque] != "neutral") & (colors.max(1) > 120)).mean()
-    solid = _solid(opaque).sum() > opaque.sum() * 0.55
-    return bool(solid and _saturation(rgb)[opaque].mean() > 0.2 and (vivid > 0.12 or np.percentile(colors.max(1), 98) > 215))
+    interior = opaque & np.logical_and.reduce(_neighbors(opaque))
+    dim = (rgb[opaque] @ (0.3, 0.59, 0.11)).mean() < 65 and water.sum() <= 0.2 * count
+    return bool((interior.sum() > 0.3 * count and count > 3 * width)
+                or (dim and _solid(opaque).sum() > 0.5 * count and count > 1.5 * width))
+
+
+def _water(rgb, opaque):
+    c = rgb.astype(float)
+    return opaque & (c[..., 2] > c[..., 0] * 1.35) & (c[..., 2] > c[..., 1] * 1.1)
+
+
+def _ground_pattern(families, opaque, water):
+    """Returns the color and mask of a water, road or paved tile, or None for anything else."""
+    height, width = opaque.shape
+    diamond, count = tile_diamond(height, width), opaque.sum()
+    if (opaque & ~diamond).sum() > width // 2 or _solid(opaque).sum() >= 0.3 * count:
+        return None
+    if water.sum() > 0.85 * count:
+        return WATER, diamond & _checkerboard(height, width)
+    if np.isin(families[opaque], ("red", "purple", "green")).any():
+        return None
+    cover = opaque[diamond].mean()
+    if not _solid(opaque).any() and _diagonal_neighbors(opaque)[opaque].mean() < 1.4:
+        return DOTS, diamond & _sparse_dots(height, width) if cover > 0.12 else opaque
+    return (PAVED, diamond & _checkerboard(height, width)) if cover > 0.36 else None
+
+
+def _checkerboard(height, width):
+    y, x = np.indices((height, width))
+    return (x + y) % 2 == 0
+
+
+def _sparse_dots(height, width):
+    y, x = np.indices((height, width))
+    return (y % 2 == 0) & ((x + y) % 4 == 0)
+
+
+def _diagonal_neighbors(opaque):
+    p = np.pad(opaque, 1).astype(int)
+    return p[:-2, :-2] + p[:-2, 2:] + p[2:, :-2] + p[2:, 2:]
 
 
 def _is_passage(families, opaque):
@@ -120,6 +162,21 @@ def _outline(rgb, opaque):
     return out, opaque | edge
 
 
+def _wall(rgb, families, opaque, has_water):
+    height, width = opaque.shape
+    out, mask = _solid_shape(rgb, families, opaque)
+    base = (out == RAMPS["neutral"][1]).all(-1) & mask
+    if base.sum() > 7 * width and _solid(opaque).sum() < 0.3 * opaque.sum():
+        mask = mask & ~(base & ~_checkerboard(height, width))  # large walls let the game show through
+    if has_water:
+        water = tile_diamond(height, width) & _checkerboard(height, width) & ~mask
+        out[water], mask = WATER, mask | water
+        return out, mask
+    shadow = np.vstack([np.zeros((1, width), bool), mask[:-1]]) & ~mask & ~base
+    out[shadow] = OUTLINE
+    return out, mask | shadow
+
+
 def _solid_shape(rgb, families, opaque):
     height, width = opaque.shape
     families = _simplify_families(rgb, families.copy(), opaque)
@@ -130,14 +187,13 @@ def _solid_shape(rgb, families, opaque):
         families = _remove_specks(families, mask)
 
     luminance = _blur(filled.astype(float) @ (0.3, 0.59, 0.11), mask)
-    low = not mask[:height - width - 1].any()  # walls are low; trees and statues are tall
     out = np.zeros_like(rgb)
     for name, ramp in RAMPS.items():
         area, tones = mask & (families == name), np.array(ramp, np.uint8)
         if not area.any():
             continue
         dark, bright = np.percentile(luminance[area], (25, 80))
-        if (name == "neutral" and low) or bright - dark <= 18:
+        if name == "neutral" or bright - dark <= 18:
             out[area] = tones[1]
         else:
             out[area] = tones[np.digitize(luminance[area], (dark, bright), right=True)]

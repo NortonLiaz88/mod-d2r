@@ -2,15 +2,18 @@
 
 Rebuilds the automap icons (`MaxiMap.dc6` and `MaxiMapS.dc6`) of Diablo II: Lord of Destruction in a clean style:
 
-- checkerboard walls become solid, with a bright top edge;
-- roads and water become filled tiles;
-- passages become green and doors stay orange;
-- the waypoint gets a new icon;
-- detailed icons, such as shrines, keep their colors and get an outline.
+- walls and fences become light tan, with a bright top edge;
+- roads become faint dots, and bridges and paved floors a dense pattern;
+- water becomes a blue pattern that lets the game show through;
+- tents, chests, shrines and other drawings keep their colors, but brighter;
+- passages become green;
+- the waypoint gets a new icon.
+
+The small sheet (`MaxiMapS.dc6`) only gets brighter colors and the new waypoint.
 
 ![Style preview](../../docs/images/automap-styles.png)
 
-The preview shows the goal for each style. The tool builds only the clean style so far, and it does not fill
+The preview shows the early concept of each style. The tool builds only the clean style, which has changed since then, and it does not fill
 the floor of dungeons yet: that also needs changes to `automap.txt`.
 
 ## Use
