@@ -32,7 +32,7 @@ Requires Python 3.10+ with `numpy`. `preview_styles.py` also needs `Pillow`.
 4. Copy the created `data` folder into a **copy** of the game folder and start `Game.exe -direct`, offline.
    Delete that `data` folder to go back to the original map.
 
-The icons were built from real game files. They have not been checked inside the running game yet.
+The waypoint test works in the original game, version 1.14d. The full style has not been checked there yet.
 
 Icons can only use the palette colors that every act shares, so the final colors differ slightly from the preview.
 
