@@ -3,7 +3,8 @@
 Each kind of tile gets its own look, so that they can be told apart at a glance:
 - ground and roads are faint dots, and bridges and paved floors are a dense pattern;
 - water is a blue pattern that lets the game show through;
-- walls and fences are light tan with a bright top edge;
+- walls and fences are light tan with a bright top edge, and thin in dungeons;
+- forests are a green band on the ground, instead of tall trees that hide the game;
 - tents, chests, shrines and other drawings keep their colors, but brighter;
 - purple passages become green.
 
@@ -22,7 +23,9 @@ RAMPS = {
 }
 DOTS = (152, 112, 88)
 PAVED = (176, 136, 72)
-WATER = (52, 104, 224)
+WATER = (56, 92, 160)
+FLOOR = (96, 76, 60)
+FOREST = ((36, 92, 36), (72, 160, 52))
 OUTLINE = (12, 12, 14)
 WAYPOINT_COLORS = {"K": OUTLINE, "B": (40, 140, 255), "W": (235, 250, 255)}
 WAYPOINT_ART = (
@@ -60,6 +63,57 @@ def clean_icon(rgb: np.ndarray, opaque: np.ndarray):
     if water.sum() <= 0.2 * opaque.sum():
         water = np.zeros_like(opaque)
     return _wall(rgb, families, opaque & ~water, water.any())
+
+
+def is_drawing(rgb: np.ndarray, opaque: np.ndarray) -> bool:
+    return bool(opaque.any()) and _is_drawing(rgb, color_families(rgb), opaque, _water(rgb, opaque))
+
+
+def dungeon_icon(rgb: np.ndarray, opaque: np.ndarray):
+    """Like clean_icon, but low walls become a thin line, so that corridors stay open."""
+    out, mask = clean_icon(rgb, opaque)
+    height, width = opaque.shape
+    if not opaque.any() or is_drawing(rgb, opaque) or mask[:height - width - 4].any():
+        return out, mask
+    shape, solid = _solid_shape(rgb, color_families(rgb), opaque)
+    if not np.isin(shape[solid], RAMPS["neutral"]).all():  # doors, passages, water and lava
+        return out, mask
+    if _ground_pattern(color_families(rgb), opaque, _water(rgb, opaque)):
+        return out, mask
+    top = solid & ~_shift_down(solid)
+    second = _shift_down(top) & solid
+    shadow = _shift_down(top | second) & ~top & ~second
+    out = np.zeros_like(rgb)
+    out[top], out[second], out[shadow] = RAMPS["neutral"][2], RAMPS["neutral"][1], OUTLINE
+    return out, top | second | shadow
+
+
+def forest_icon(height: int, width: int):
+    mask = tile_diamond(height, width) & _checkerboard(height, width)
+    y, x = np.indices((height, width))
+    leaves = mask & (y % 4 == 1) & (x % 4 == 1)
+    out = _fill(mask, FOREST[0])
+    out[leaves] = FOREST[1]
+    return out, mask
+
+
+def floor_icon(height: int, width: int):
+    mask = tile_diamond(height, width) & _checkerboard(height, width)
+    return _fill(mask, FLOOR), mask
+
+
+def half_size(rgb: np.ndarray, opaque: np.ndarray):
+    """Shrinks a clean icon for the small map. Lines keep their brightest pixel and patterns stay see-through."""
+    height, width = opaque.shape[0] // 2, opaque.shape[1] // 2
+    blocks = lambda z: z.reshape(height, 2, width, 2, -1).transpose(0, 2, 1, 3, 4).reshape(height, width, 4, -1)
+    shown, colors = blocks(opaque)[..., 0], blocks(rgb)
+    luminance = np.where(shown, colors @ (0.3, 0.59, 0.11), -1)
+    out = np.take_along_axis(colors, luminance.argmax(-1)[..., None, None], 2)[:, :, 0]
+    count = shown.sum(-1)
+    checker = (count == 2) & (shown[..., 0] == shown[..., 3])
+    pattern = _checkerboard(height, width)
+    rows = np.indices((height, width))[0] % 2 == 0
+    return out, (count >= 3) | ((count == 2) & ~checker) | (checker & pattern) | ((count == 1) & rows)
 
 
 def brighten(rgb: np.ndarray, opaque: np.ndarray, outline: bool = True):
@@ -150,6 +204,10 @@ def _diagonal_neighbors(opaque):
     return p[:-2, :-2] + p[:-2, 2:] + p[2:, :-2] + p[2:, 2:]
 
 
+def _shift_down(mask):
+    return np.vstack([np.zeros_like(mask[:1]), mask[:-1]])
+
+
 def _is_passage(families, opaque):
     purple, red = (families[opaque] == "purple").sum(), (families[opaque] == "red").sum()
     return purple >= 3 and purple >= 0.25 * (purple + red)
@@ -172,13 +230,12 @@ def _wall(rgb, families, opaque, has_water):
         water = tile_diamond(height, width) & _checkerboard(height, width) & ~mask
         out[water], mask = WATER, mask | water
         return out, mask
-    shadow = np.vstack([np.zeros((1, width), bool), mask[:-1]]) & ~mask & ~base
+    shadow = _shift_down(mask) & ~mask & ~base
     out[shadow] = OUTLINE
     return out, mask | shadow
 
 
 def _solid_shape(rgb, families, opaque):
-    height, width = opaque.shape
     families = _simplify_families(rgb, families.copy(), opaque)
     filled, mask = _close_checkerboard(rgb, opaque)
     for y, x in zip(*np.nonzero(mask & ~opaque)):
@@ -197,8 +254,7 @@ def _solid_shape(rgb, families, opaque):
             out[area] = tones[1]
         else:
             out[area] = tones[np.digitize(luminance[area], (dark, bright), right=True)]
-    above = np.vstack([np.zeros((1, width), bool), mask[:-1]])
-    out[mask & ~above & (families == "neutral")] = RAMPS["neutral"][2]
+    out[mask & ~_shift_down(mask) & (families == "neutral")] = RAMPS["neutral"][2]
     return out, mask
 
 

@@ -8,6 +8,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import automap_table
 import build_mod
 import clean_style
 from dc6 import Dc6, Frame, read_dc6, write_dc6
@@ -131,6 +132,37 @@ class CleanStyleTest(unittest.TestCase):
         self.assertFalse(clean_style.clean_icon(*empty_icon())[1].any())
 
 
+TABLE = "\r\n".join("\t".join(row) for row in (
+    ("LevelName", "TileName", "Style", "StartSequence", "EndSequence") + ("Type", "Cel") * 4,
+    ("3 Jungle", "wl", "10", "0", "7", "tree01", "5") + ("", "-1") * 3,
+    ("Expansion",) + ("",) * 12,
+    ("3 Spider", "wl", "0", "0", "-1", "Wall", "6") + ("", "-1") * 3,
+    ("3 Spider", "fl", "0", "2", "3", "Stairs", "8") + ("", "-1") * 3,
+    ("3 Spider", "fl", "1", "5", "-1", "Stairs", "8") + ("", "-1") * 3,
+    ("1 Town", "wl", "0", "0", "0", "Wall", "7") + ("", "-1") * 3)) + "\r\n"
+
+
+class AutomapTableTest(unittest.TestCase):
+    def setUp(self):
+        self.rows = automap_table.read_table(TABLE.encode("latin-1"))
+
+    def test_binary_layout(self):
+        data = automap_table.write_bin(self.rows)
+        self.assertEqual(len(data), 4 + 44 * 5)
+        self.assertEqual(data[:4], bytes([5, 0, 0, 0]))
+        self.assertEqual(data[4:36], b"3 Jungle".ljust(16, b"\0") + b"wl".ljust(8, b"\0") + bytes([10, 0, 7, 0, 5, 0, 0, 0]))
+        self.assertEqual(data[36:48], b"\xff" * 12)
+
+    def test_floors_fill_only_free_dungeon_tiles(self):
+        rows = automap_table.add_floors(self.rows, 19)
+        floors = [row[:5] for row in rows if row[5][0] == 19]
+        self.assertEqual({row[0] for row in floors}, {"3 Spider"})
+        self.assertEqual([row[3:] for row in floors if row[2] == 0], [(0, 1), (4, 63)])
+        self.assertEqual([row[3:] for row in floors if row[2] == 1], [(0, 4)])
+        self.assertEqual([row for row in rows if row[5][0] != 19], self.rows)
+        self.assertEqual(rows[-1][0], "1 Town")  # each level stays in one block
+
+
 class BuildModTest(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()
@@ -142,6 +174,8 @@ class BuildModTest(unittest.TestCase):
         icons += [icons[0]] * (build_mod.WAYPOINT_FRAME + 2 - len(icons))
         self.sheet = Dc6([Frame(p) for p in icons])
         self.write("Data/Global/UI/Automap/MaxiMap.dc6", write_dc6(self.sheet))
+        self.write("Data/Global/UI/Automap/MaxiMapS.dc6", write_dc6(Dc6([Frame(p[::2, ::2]) for p in icons])))
+        self.write("Data/Global/Excel/AutoMap.txt", TABLE.encode("latin-1"))
         self.write("Data/Global/Palette/ACT1/Pal.dat", self.palette[:, ::-1].tobytes())
 
     def write(self, relative, data):
@@ -159,11 +193,19 @@ class BuildModTest(unittest.TestCase):
         self.assertFalse(np.array_equal(sheet.frames[0].pixels, self.sheet.frames[0].pixels))
         np.testing.assert_array_equal(sheet.frames[2].pixels, sheet.frames[0].pixels[14:, :12])
 
-    def test_small_icons_keep_their_shape(self):
-        pixels = self.sheet.frames[0].pixels[::2, ::2]
-        sheet = Dc6([Frame(pixels.copy()) for _ in range(2)])
-        build_mod.restyle(sheet, self.palette)
-        np.testing.assert_array_equal(sheet.frames[0].pixels != 0, pixels != 0)
+    def test_forest_and_dungeon_icons(self):
+        frames = self.built_sheet().frames
+        forest, dungeon, town = (frames[n].pixels != 0 for n in (5, 6, 7))
+        np.testing.assert_array_equal(forest, clean_style.forest_icon(32, 16)[1])
+        self.assertLess(dungeon.sum(), town.sum())
+        np.testing.assert_array_equal(frames[build_mod.FLOOR_FRAME].pixels != 0, clean_style.floor_icon(32, 16)[1])
+
+    def test_small_sheet_follows_the_large_one(self):
+        mod = build_mod.build(self.source, self.output, "CleanMap")
+        small = read_dc6((mod / "data/global/ui/automap/MaxiMapS.dc6").read_bytes())
+        shown = small.frames[5].pixels != 0
+        self.assertTrue(shown.any())
+        self.assertFalse(shown[:12].any())
 
     def test_waypoint_only_changes_nothing_else(self):
         changed = [not np.array_equal(a.pixels, b.pixels) for a, b in zip(self.built_sheet(waypoint_only=True).frames, self.sheet.frames)]
@@ -175,7 +217,7 @@ class BuildModTest(unittest.TestCase):
         self.assertFalse(np.isin(used, np.arange(225, 255)).any())
 
     def test_reports_missing_files(self):
-        with self.assertRaisesRegex(FileNotFoundError, "pal.dat"):
+        with self.assertRaisesRegex(FileNotFoundError, "palette"):
             build_mod.build(self.output, self.output, "CleanMap")
 
 

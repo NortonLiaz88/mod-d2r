@@ -3,7 +3,8 @@
   python3 build_mod.py EXTRACTED_DIR OUTPUT_DIR                 # clean style
   python3 build_mod.py EXTRACTED_DIR OUTPUT_DIR --waypoint-only # quick in-game check
 
-EXTRACTED_DIR must contain data/global/ui/automap/*.dc6 and data/global/palette/act1/pal.dat.
+EXTRACTED_DIR must contain data/global/ui/automap/*.dc6, data/global/excel/automap.txt and
+data/global/palette/act1/pal.dat.
 Copy the resulting data folder into a copy of the game folder and start Game.exe with -direct.
 """
 import argparse
@@ -12,15 +13,18 @@ from pathlib import Path
 
 import numpy as np
 
+import automap_table
 import clean_style
 from dc6 import Dc6, read_dc6, read_palette, write_dc6
 
-ICON_SHEETS = ("maximap.dc6", "maximaps.dc6")
+LARGE_CELL, SMALL_CELL = (32, 16), (16, 8)  # height and width of the icons
 AUTOMAP_DIR = "data/global/ui/automap"
+TABLE_DIR = "data/global/excel"
 PALETTE_PATH = "data/global/palette/act1/pal.dat"
 # Frame numbers come from the AutoMap column of objects.txt.
 WAYPOINT_FRAME = 307
 TREE_OF_INIFUSS_FRAME = 313
+FLOOR_FRAME = 19  # a guide tile that the game never shows
 ACT_SPECIFIC_COLORS = slice(225, 255)  # these palette entries change from act to act
 
 
@@ -48,47 +52,71 @@ def to_palette(rgb: np.ndarray, opaque: np.ndarray, palette: np.ndarray) -> np.n
     return out
 
 
-def restyle(sheet: Dc6, palette: np.ndarray, waypoint_only: bool = False) -> int:
-    """Restyles the frames in place and returns how many changed."""
-    cell_h = max(f.pixels.shape[0] for f in sheet.frames)
-    cell_w = max(f.pixels.shape[1] for f in sheet.frames)
-    changed = 0
-    for number, frame in enumerate(sheet.frames):
-        height, width = frame.pixels.shape
-        cell = np.zeros((cell_h, cell_w), np.uint8)  # smaller frames sit at the bottom left of the cell
-        cell[cell_h - height:, :width] = frame.pixels
-        rgb, opaque = palette[cell], cell != 0
-        if number == WAYPOINT_FRAME:
-            icon = clean_style.waypoint_icon(cell_h, cell_w)
-        elif waypoint_only:
+def frame_cell(frame, height: int, width: int) -> np.ndarray:
+    """Smaller frames sit at the bottom left of the cell."""
+    cell = np.zeros((height, width), np.uint8)
+    cell[height - frame.pixels.shape[0]:, :frame.pixels.shape[1]] = frame.pixels
+    return cell
+
+
+def design_icon(number: int, rgb: np.ndarray, opaque: np.ndarray, uses: set):
+    """Draws the clean version of one large icon. `uses` holds the (level, label) pairs from automap.txt."""
+    if number == WAYPOINT_FRAME:
+        return clean_style.waypoint_icon(*opaque.shape)
+    if number == FLOOR_FRAME:
+        return clean_style.floor_icon(*opaque.shape)
+    if number == TREE_OF_INIFUSS_FRAME:
+        return clean_style.brighten(rgb, opaque)
+    if any(label.lower().startswith("tree") for _, label in uses):
+        return clean_style.forest_icon(*opaque.shape)
+    if uses and all(level in automap_table.DUNGEONS for level, _ in uses):
+        return clean_style.dungeon_icon(rgb, opaque)
+    return clean_style.clean_icon(rgb, opaque)
+
+
+def restyle(large: Dc6, small: Dc6 | None, palette: np.ndarray, uses: dict, waypoint_only: bool = False) -> None:
+    """Restyles both sheets in place. The small icons follow the design of the large ones."""
+    for number, frame in enumerate(large.frames):
+        if waypoint_only and number != WAYPOINT_FRAME:
             continue
-        elif number == TREE_OF_INIFUSS_FRAME:
-            icon = clean_style.brighten(rgb, opaque)
-        elif cell_w < 16:  # the small sheet has too few pixels for the patterns
-            icon = clean_style.brighten(rgb, opaque, outline=False)
+        cell = frame_cell(frame, *LARGE_CELL)
+        rgb, opaque = palette[cell], cell != 0
+        icon = design_icon(number, rgb, opaque, uses.get(number, set()))
+        height, width = frame.pixels.shape
+        frame.pixels = to_palette(*icon, palette)[LARGE_CELL[0] - height:, :width]
+        if small is None or number >= len(small.frames):
+            continue
+        frame = small.frames[number]
+        cell = frame_cell(frame, *SMALL_CELL)
+        if number == WAYPOINT_FRAME:
+            icon = clean_style.waypoint_icon(*SMALL_CELL)
+        elif number == TREE_OF_INIFUSS_FRAME or (number != FLOOR_FRAME and clean_style.is_drawing(rgb, opaque)):
+            icon = clean_style.brighten(palette[cell], cell != 0, outline=False)
         else:
-            icon = clean_style.clean_icon(rgb, opaque)
-        result = to_palette(*icon, palette)[cell_h - height:, :width]
-        changed += not np.array_equal(result, frame.pixels)
-        frame.pixels = result
-    return changed
+            icon = clean_style.half_size(*icon)
+        height, width = frame.pixels.shape
+        frame.pixels = to_palette(*icon, palette)[SMALL_CELL[0] - height:, :width]
 
 
 def build(source: Path, output: Path, name: str, waypoint_only: bool = False) -> Path:
-    palette_file, automap_dir = find_file(source, PALETTE_PATH), find_file(source, AUTOMAP_DIR)
-    if palette_file is None:
-        raise FileNotFoundError(f"missing {PALETTE_PATH} in {source}")
-    sheets = [p for p in automap_dir.iterdir() if p.name.lower() in ICON_SHEETS] if automap_dir else []
-    if not sheets:
-        raise FileNotFoundError(f"missing {AUTOMAP_DIR}/MaxiMap.dc6 in {source}")
-    palette = read_palette(palette_file.read_bytes())
-    target = output / name / AUTOMAP_DIR
-    target.mkdir(parents=True, exist_ok=True)
-    for path in sorted(sheets):
-        sheet = read_dc6(path.read_bytes())
-        changed = restyle(sheet, palette, waypoint_only)
-        (target / path.name).write_bytes(write_dc6(sheet))
-        print(f"{path.name}: {changed} of {len(sheet.frames)} icons changed")
+    paths = {key: find_file(source, path) for key, path in (
+        ("large", f"{AUTOMAP_DIR}/MaxiMap.dc6"), ("small", f"{AUTOMAP_DIR}/MaxiMapS.dc6"),
+        ("table", f"{TABLE_DIR}/automap.txt"), ("palette", PALETTE_PATH))}
+    missing = [key for key, path in paths.items() if path is None]
+    if missing:
+        raise FileNotFoundError(f"missing in {source}: {', '.join(missing)} (see the README for the list of files)")
+    palette = read_palette(paths["palette"].read_bytes())
+    table = automap_table.read_table(paths["table"].read_bytes())
+    large, small = read_dc6(paths["large"].read_bytes()), read_dc6(paths["small"].read_bytes())
+    restyle(large, small, palette, automap_table.icon_uses(table), waypoint_only)
+
+    files = {f"{AUTOMAP_DIR}/MaxiMap.dc6": write_dc6(large), f"{AUTOMAP_DIR}/MaxiMapS.dc6": write_dc6(small)}
+    if not waypoint_only:
+        files[f"{TABLE_DIR}/automap.bin"] = automap_table.write_bin(automap_table.add_floors(table, FLOOR_FRAME))
+    for relative, data in files.items():
+        target = output / name / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
     return output / name
 
 
