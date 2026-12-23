@@ -1,6 +1,8 @@
 """Builds an automap mod for the original Diablo II: Lord of Destruction from your own extracted game files.
 
-  python3 build_mod.py EXTRACTED_DIR OUTPUT_DIR                 # clean style
+  python3 build_mod.py EXTRACTED_DIR OUTPUT_DIR                 # parchment style
+  python3 build_mod.py EXTRACTED_DIR OUTPUT_DIR --see-through   # the game shows through the full-screen map
+  python3 build_mod.py EXTRACTED_DIR OUTPUT_DIR --style clean   # thin colored lines
   python3 build_mod.py EXTRACTED_DIR OUTPUT_DIR --waypoint-only # quick in-game check
 
 EXTRACTED_DIR must contain data/global/ui/automap/*.dc6, data/global/excel/automap.txt and
@@ -15,6 +17,7 @@ import numpy as np
 
 import automap_table
 import clean_style
+import parchment_style
 from dc6 import Dc6, read_dc6, read_palette, write_dc6
 
 LARGE_CELL, SMALL_CELL = (32, 16), (16, 8)  # height and width of the icons
@@ -24,7 +27,9 @@ PALETTE_PATH = "data/global/palette/act1/pal.dat"
 # Frame numbers come from the AutoMap column of objects.txt.
 WAYPOINT_FRAME = 307
 TREE_OF_INIFUSS_FRAME = 313
-FLOOR_FRAME = 19  # a guide tile that the game never shows
+LAND_FRAMES = (19, 189, 222, 260)  # guide tiles that the game never shows
+FLOOR_FRAME = LAND_FRAMES[0]
+STYLES = ("parchment", "clean")
 ACT_SPECIFIC_COLORS = slice(225, 255)  # these palette entries change from act to act
 
 
@@ -74,16 +79,46 @@ def design_icon(number: int, rgb: np.ndarray, opaque: np.ndarray, uses: set):
     return clean_style.clean_icon(rgb, opaque)
 
 
+def draw_parchment(large: Dc6, small: Dc6, palette: np.ndarray, table: list, see_through: bool = False) -> None:
+    """Draws both sheets in place in the parchment style. The mini map is always solid, because it hides little."""
+    uses, floors = automap_table.icon_uses(table), automap_table.floor_icons(table)
+    for number, frame in enumerate(large.frames):
+        cell = frame_cell(frame, *LARGE_CELL)
+        is_tree = number != TREE_OF_INIFUSS_FRAME and any(
+            label.lower().startswith("tree") for _, label in uses.get(number, ()))
+        is_floor = number in floors
+        if number in LAND_FRAMES:
+            icon = parchment_style.land_icon(number, *LARGE_CELL)
+        elif number == WAYPOINT_FRAME:
+            icon = parchment_style.over(parchment_style.land_icon(number, *LARGE_CELL), clean_style.waypoint_icon(*LARGE_CELL))
+        else:
+            icon = parchment_style.draw_icon(number, palette[cell], cell != 0, is_tree, is_floor)
+        set_pixels(frame, parchment_style.see_through(icon) if see_through else icon, LARGE_CELL[0], palette)
+        if number >= len(small.frames):
+            continue
+        if number == WAYPOINT_FRAME:
+            icon = parchment_style.over(parchment_style.land_icon(number, *SMALL_CELL), clean_style.waypoint_icon(*SMALL_CELL))
+        elif number in LAND_FRAMES:
+            icon = parchment_style.land_icon(number, *SMALL_CELL)
+        else:
+            icon = parchment_style.small_icon(icon, is_floor)
+        set_pixels(small.frames[number], icon, SMALL_CELL[0], palette)
+
+
+def set_pixels(frame, icon, cell_height: int, palette: np.ndarray) -> None:
+    height, width = frame.pixels.shape
+    frame.pixels = to_palette(*icon, palette)[cell_height - height:, :width]
+
+
 def restyle(large: Dc6, small: Dc6 | None, palette: np.ndarray, uses: dict, waypoint_only: bool = False) -> None:
-    """Restyles both sheets in place. The small icons follow the design of the large ones."""
+    """Draws both sheets in place in the clean style. The small icons follow the design of the large ones."""
     for number, frame in enumerate(large.frames):
         if waypoint_only and number != WAYPOINT_FRAME:
             continue
         cell = frame_cell(frame, *LARGE_CELL)
         rgb, opaque = palette[cell], cell != 0
         icon = design_icon(number, rgb, opaque, uses.get(number, set()))
-        height, width = frame.pixels.shape
-        frame.pixels = to_palette(*icon, palette)[LARGE_CELL[0] - height:, :width]
+        set_pixels(frame, icon, LARGE_CELL[0], palette)
         if small is None or number >= len(small.frames):
             continue
         frame = small.frames[number]
@@ -94,11 +129,11 @@ def restyle(large: Dc6, small: Dc6 | None, palette: np.ndarray, uses: dict, wayp
             icon = clean_style.brighten(palette[cell], cell != 0, outline=False)
         else:
             icon = clean_style.half_size(*icon)
-        height, width = frame.pixels.shape
-        frame.pixels = to_palette(*icon, palette)[SMALL_CELL[0] - height:, :width]
+        set_pixels(frame, icon, SMALL_CELL[0], palette)
 
 
-def build(source: Path, output: Path, name: str, waypoint_only: bool = False) -> Path:
+def build(source: Path, output: Path, name: str, style: str = "parchment", see_through: bool = False,
+          waypoint_only: bool = False) -> Path:
     paths = {key: find_file(source, path) for key, path in (
         ("large", f"{AUTOMAP_DIR}/MaxiMap.dc6"), ("small", f"{AUTOMAP_DIR}/MaxiMapS.dc6"),
         ("table", f"{TABLE_DIR}/automap.txt"), ("palette", PALETTE_PATH))}
@@ -108,11 +143,17 @@ def build(source: Path, output: Path, name: str, waypoint_only: bool = False) ->
     palette = read_palette(paths["palette"].read_bytes())
     table = automap_table.read_table(paths["table"].read_bytes())
     large, small = read_dc6(paths["large"].read_bytes()), read_dc6(paths["small"].read_bytes())
-    restyle(large, small, palette, automap_table.icon_uses(table), waypoint_only)
+    if waypoint_only or style == "clean":
+        restyle(large, small, palette, automap_table.icon_uses(table), waypoint_only)
+        table = automap_table.add_floors(table, (FLOOR_FRAME,), automap_table.DUNGEONS, automap_table.FLOOR_STYLES)
+    else:
+        draw_parchment(large, small, palette, table, see_through)
+        levels = {row[0] for row in table}.difference(automap_table.WITHOUT_GROUND)
+        table = automap_table.add_floors(table, LAND_FRAMES, levels, automap_table.ALL_STYLES)
 
     files = {f"{AUTOMAP_DIR}/MaxiMap.dc6": write_dc6(large), f"{AUTOMAP_DIR}/MaxiMapS.dc6": write_dc6(small)}
     if not waypoint_only:
-        files[f"{TABLE_DIR}/automap.bin"] = automap_table.write_bin(automap_table.add_floors(table, FLOOR_FRAME))
+        files[f"{TABLE_DIR}/automap.bin"] = automap_table.write_bin(table)
     for relative, data in files.items():
         target = output / name / relative
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -124,11 +165,13 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("source", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--name", default="clean-map", help="output folder name (default: clean-map)")
+    parser.add_argument("--name", help="output folder name (default: the style and -map)")
+    parser.add_argument("--style", choices=STYLES, default=STYLES[0])
+    parser.add_argument("--see-through", action="store_true", help="parchment only: let the game show through the full-screen map")
     parser.add_argument("--waypoint-only", action="store_true", help="change only the waypoint icon, to check that the game uses these files")
     args = parser.parse_args()
     try:
-        print(f"Created {build(args.source, args.output, args.name, args.waypoint_only)}")
+        print(f"Created {build(args.source, args.output, args.name or f'{args.style}-map', args.style, args.see_through, args.waypoint_only)}")
     except (FileNotFoundError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

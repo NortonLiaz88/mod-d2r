@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import automap_table
 import build_mod
 import clean_style
+import parchment_style
 from dc6 import Dc6, Frame, read_dc6, write_dc6
 
 GRAY, TAN, PURPLE, RED, ORANGE = (150, 145, 140), (200, 145, 60), (150, 30, 160), (230, 40, 30), (240, 160, 30)
@@ -154,13 +155,52 @@ class AutomapTableTest(unittest.TestCase):
         self.assertEqual(data[36:48], b"\xff" * 12)
 
     def test_floors_fill_only_free_dungeon_tiles(self):
-        rows = automap_table.add_floors(self.rows, 19)
+        rows = automap_table.add_floors(self.rows, (19,), automap_table.DUNGEONS, automap_table.FLOOR_STYLES)
         floors = [row[:5] for row in rows if row[5][0] == 19]
         self.assertEqual({row[0] for row in floors}, {"3 Spider"})
         self.assertEqual([row[3:] for row in floors if row[2] == 0], [(0, 1), (4, 63)])
         self.assertEqual([row[3:] for row in floors if row[2] == 1], [(0, 4)])
         self.assertEqual([row for row in rows if row[5][0] != 19], self.rows)
         self.assertEqual(rows[-1][0], "1 Town")  # each level stays in one block
+
+
+    def test_floors_can_vary_and_cover_other_levels(self):
+        rows = automap_table.add_floors(self.rows, (19, 189), ("1 Town",), (0, 4))
+        added = [row for row in rows if row[5][0] == 19]
+        self.assertEqual([row[:5] for row in added], [("1 Town", "fl", 0, 0, 63), ("1 Town", "fl", 4, 0, 63)])
+        self.assertEqual(added[0][5], (19, 189, -1, -1))
+
+
+class ParchmentStyleTest(unittest.TestCase):
+    def draw(self, color, step=2, **options):
+        """Draws a ground tile that has one dot of the color every `step` pixels."""
+        rgb, mask = empty_icon()
+        y, x = np.indices(mask.shape)
+        dots = clean_style.tile_diamond(32, 16) & ((x + y) % step == 0)
+        rgb[dots], mask[dots] = color, True
+        return parchment_style.draw_icon(5, rgb, mask, **{"is_tree": False, "is_floor": True, **options})
+
+    def test_ground_and_water_tiles_are_solid(self):
+        for color in (GRAY, TAN, (60, 60, 200)):
+            np.testing.assert_array_equal(self.draw(color)[1], clean_style.tile_diamond(32, 16))
+
+    def test_water_does_not_look_like_a_trail(self):
+        water, trail = self.draw((60, 60, 200))[0], self.draw((90, 80, 60), step=4)[0]
+        colors = lambda rgb: {tuple(c) for c in rgb.reshape(-1, 3).tolist()}
+        self.assertIn(parchment_style.WATER[0], colors(water))
+        self.assertFalse(colors(trail) & set(parchment_style.WATER[:2]))
+
+    def test_trees_come_in_more_than_one_shape(self):
+        trees = [self.draw(GRAY, is_tree=True)[1], parchment_style.tree_icon(6, 32, 16)[1]]
+        self.assertFalse(np.array_equal(*trees))
+
+    def test_see_through_drops_half_of_the_land(self):
+        icon = parchment_style.land_icon(1, 32, 16)
+        self.assertAlmostEqual(parchment_style.see_through(icon)[1].sum() / icon[1].sum(), 0.5, delta=0.05)
+
+    def test_small_floor_covers_its_tile(self):
+        small = parchment_style.small_icon(self.draw((60, 60, 200)), is_floor=True)
+        self.assertTrue(small[1][clean_style.tile_diamond(16, 8)].all())
 
 
 class BuildModTest(unittest.TestCase):
@@ -184,7 +224,7 @@ class BuildModTest(unittest.TestCase):
         path.write_bytes(data)
 
     def built_sheet(self, **options):
-        mod = build_mod.build(self.source, self.output, "CleanMap", **options)
+        mod = build_mod.build(self.source, self.output, "CleanMap", **{"style": "clean", **options})
         return read_dc6((mod / "data/global/ui/automap/MaxiMap.dc6").read_bytes())
 
     def test_builds_a_mod_folder(self):
@@ -200,8 +240,17 @@ class BuildModTest(unittest.TestCase):
         self.assertLess(dungeon.sum(), town.sum())
         np.testing.assert_array_equal(frames[build_mod.FLOOR_FRAME].pixels != 0, clean_style.floor_icon(32, 16)[1])
 
+    def test_parchment_fills_the_land(self):
+        mod = build_mod.build(self.source, self.output, "ParchmentMap")
+        table = (mod / "data/global/excel/automap.bin").read_bytes()
+        self.assertGreater(int.from_bytes(table[:4], "little"), 100)
+        for name, cell in (("MaxiMap", (32, 16)), ("MaxiMapS", (16, 8))):
+            sheet = read_dc6((mod / f"data/global/ui/automap/{name}.dc6").read_bytes())
+            for number in build_mod.LAND_FRAMES:
+                np.testing.assert_array_equal(sheet.frames[number].pixels != 0, clean_style.tile_diamond(*cell))
+
     def test_small_sheet_follows_the_large_one(self):
-        mod = build_mod.build(self.source, self.output, "CleanMap")
+        mod = build_mod.build(self.source, self.output, "CleanMap", style="clean")
         small = read_dc6((mod / "data/global/ui/automap/MaxiMapS.dc6").read_bytes())
         shown = small.frames[5].pixels != 0
         self.assertTrue(shown.any())

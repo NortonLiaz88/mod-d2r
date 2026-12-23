@@ -1,21 +1,25 @@
 # Automap tool
 
-Rebuilds the automap icons (`MaxiMap.dc6` and `MaxiMapS.dc6`) of Diablo II: Lord of Destruction in a clean style:
+Rebuilds the automap icons (`MaxiMap.dc6` and `MaxiMapS.dc6`) of Diablo II: Lord of Destruction.
 
-- walls and fences become light tan, with a bright top edge, and thin in dungeons;
-- forests become a green band on the ground, instead of tall trees that hide the game;
-- dungeons get a see-through floor, through new rows in `automap.bin`;
-- roads become faint dots, and bridges and paved floors a dense pattern;
-- water becomes a blue pattern that lets the game show through;
+The default style is an old parchment map, drawn in ink:
+
+- every floor tile gets a piece of parchment, through new rows in `automap.bin`;
+- water is dark, with waves and an ink shore, and roads are worn brown trails;
+- bridges and paved floors are planks, and forests are small trees;
+- walls are dark with ink edges, and cliffs and tall buildings are engraved;
 - tents, chests, shrines and other drawings keep their colors, but brighter;
-- passages become green;
-- the waypoint gets a new icon.
+- passages are green, doors are orange, and the waypoint has a new icon.
 
-The small sheet (`MaxiMapS.dc6`), used by the mini map, is drawn from the large icons.
+Areas with lava or an abyss (Arcane Sanctuary, most of Act 4, some of Act 5) get no parchment,
+because the table does not tell their ground from their empty tiles.
+
+`--see-through` lets the game show through the full-screen map. The mini map always stays solid.
+`--style clean` builds the previous style, with thin colored lines.
 
 ![Style preview](../../docs/images/automap-styles.png)
 
-The preview shows the early concept of each style. The tool builds only the clean style, which has changed since then.
+The preview shows the early concept of each style. Both styles that the tool builds have changed since then.
 
 ## Use
 
@@ -29,15 +33,15 @@ Requires Python 3.10+ with `numpy`. `preview_styles.py` also needs `Pillow`.
    ```bash
    python3 build_mod.py EXTRACTED_DIR OUTPUT_DIR --name waypoint-test --waypoint-only
    ```
-3. Build the full style:
+3. Build the map:
    ```bash
    python3 build_mod.py EXTRACTED_DIR OUTPUT_DIR
    ```
 4. Copy the created `data` folder into a **copy** of the game folder and start `Game.exe -direct`, offline.
    Delete that `data` folder to go back to the original map.
 
-The waypoint test works in the original game, version 1.14d. The icons also load there,
-but the dungeon floors and the mini map have not been checked yet.
+The waypoint test works in the original game, version 1.14d. The clean style also loads there.
+The parchment style, the added floors and the mini map have not been checked in the game yet.
 
 Icons can only use the palette colors that every act shares, so the final colors differ slightly from the preview.
 
