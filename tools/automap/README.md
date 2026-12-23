@@ -1,6 +1,6 @@
 # Automap tool
 
-Rebuilds the automap icons (`MaxiMap.dc6` and `MaxiMapS.dc6`) in a clean style:
+Rebuilds the automap icons (`MaxiMap.dc6` and `MaxiMapS.dc6`) of Diablo II: Lord of Destruction in a clean style:
 
 - checkerboard walls become solid, with a bright top edge;
 - roads and water become filled tiles;
@@ -17,22 +17,24 @@ the floor of dungeons yet: that also needs changes to `automap.txt`.
 
 Requires Python 3.10+ with `numpy`. `preview_styles.py` also needs `Pillow`.
 
-1. Extract these files from your own game, for example with [CascView](http://www.zezula.net/en/casc/main.html)
-   or [cascextract](https://github.com/eezstreet/cascextract), and keep their folders:
-   - `data/global/ui/automap/`
-   - `data/global/palette/act1/pal.dat`
-   - `data/global/dataversionbuild.txt`
-2. Check that the game uses these icons, by changing only the waypoint:
+1. Extract these files from your own game with [Ladik's MPQ Editor](http://www.zezula.net/en/mpq/main.html),
+   and put them together in one `data` folder:
+   - from `d2exp.mpq`: `data/global/ui/automap/`
+   - from `d2data.mpq`: `data/global/palette/act1/pal.dat`
+2. Check that the game loads these icons, by changing only the waypoint:
    ```bash
-   python3 build_mod.py EXTRACTED_DIR OUTPUT_DIR --name WaypointTest --waypoint-only
+   python3 build_mod.py EXTRACTED_DIR OUTPUT_DIR --name waypoint-test --waypoint-only
    ```
 3. Build the full style:
    ```bash
    python3 build_mod.py EXTRACTED_DIR OUTPUT_DIR
    ```
-4. Copy the created folder to `<D2R folder>/mods/` and start the game with `-mod CleanMap`.
+4. Copy the created `data` folder into a **copy** of the game folder and start `Game.exe -direct`, offline.
+   Delete that `data` folder to go back to the original map.
 
-Icons can only use the game's palette, so the final colors differ slightly from the preview.
+The icons were built from real 1.14 game files. They have not been checked inside the running game yet.
+
+Icons can only use the palette colors that every act shares, so the final colors differ slightly from the preview.
 
 ## Test
 

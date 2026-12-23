@@ -5,8 +5,7 @@ them from objects such as doors and chests, which are drawn solid:
 - sparse ground becomes a filled diamond;
 - checkerboard walls become solid, with a bright top edge;
 - purple passages become green;
-- detailed icons keep their colors and get a dark outline;
-- the waypoint gets a new icon.
+- detailed icons keep their colors and get a dark outline.
 """
 import numpy as np
 
@@ -42,8 +41,6 @@ def clean_icon(rgb: np.ndarray, opaque: np.ndarray):
     """Takes an icon as RGB plus an opacity mask and returns its clean version."""
     if not opaque.any():
         return rgb, opaque
-    if is_waypoint(rgb, opaque):
-        return waypoint_icon(*opaque.shape)
     families = color_families(rgb)
     ground = _ground_family(families, opaque)
     if ground:
@@ -54,22 +51,8 @@ def clean_icon(rgb: np.ndarray, opaque: np.ndarray):
     return _solid_shape(rgb, families, opaque)
 
 
-def is_waypoint(rgb: np.ndarray, opaque: np.ndarray) -> bool:
-    """The original waypoint is an empty diamond with red, green and blue sides."""
-    height, width = opaque.shape
-    if width < 8 or not width * 0.8 <= opaque.sum() <= 3 * width or opaque[:height - width // 2 - 2].sum() > 2:
-        return False
-    inside = tile_diamond(height, width)
-    for _ in range(2 if width >= 16 else 1):
-        inside &= np.logical_and.reduce(_neighbors(inside))
-    if opaque[inside].sum() > 1:
-        return False
-    colors = rgb[opaque].astype(int)
-    vivid = colors.max(1) - colors.min(1) > 50
-    return set(np.argmax(colors[vivid], 1)) == {0, 1, 2}
-
-
 def waypoint_icon(height: int, width: int):
+    """The new waypoint icon, which does not depend on the original."""
     art = WAYPOINT_ART if width >= 16 else WAYPOINT_ART_SMALL
     rgb, mask = np.zeros((height, width, 3), np.uint8), np.zeros((height, width), bool)
     top, left = height - len(art) - (1 if width >= 16 else 0), (width - len(art[0])) // 2

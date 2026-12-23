@@ -1,5 +1,4 @@
 """Run from tools/automap: python3 -m unittest discover tests"""
-import json
 import sys
 import tempfile
 import unittest
@@ -35,16 +34,6 @@ def wall_icon(color=GRAY):
         for y in range(18 + x // 2, 25 + x // 2):
             if (x + y) % 2:
                 rgb[y, x], mask[y, x] = color, True
-    return rgb, mask
-
-
-def waypoint_icon():
-    rgb, mask = empty_icon()
-    edge = clean_style.tile_diamond(32, 16)
-    edge &= ~np.logical_and.reduce(clean_style._neighbors(edge))
-    for y, x in zip(*np.nonzero(edge)):
-        rgb[y, x] = ((30, 150, 90) if x < 8 else (60, 110, 220)) if y < 28 else ((170, 20, 20) if x < 8 else (200, 110, 20))
-        mask[y, x] = True
     return rgb, mask
 
 
@@ -101,11 +90,11 @@ class CleanStyleTest(unittest.TestCase):
                     cover[y:y + 8, x:x + 16] += diamond
         self.assertTrue((cover[16:64, 24:136] == 1).all())
 
-    def test_waypoint_is_replaced_and_walls_are_not(self):
-        self.assertTrue(clean_style.is_waypoint(*waypoint_icon()))
-        self.assertFalse(clean_style.is_waypoint(*wall_icon()))
-        rgb, mask = clean_style.clean_icon(*waypoint_icon())
-        self.assertIn(clean_style.WAYPOINT_COLORS["B"], {tuple(c) for c in rgb[mask]})
+    def test_waypoint_icon_fits_both_sheets(self):
+        for height, width in ((32, 16), (16, 8)):
+            rgb, mask = clean_style.waypoint_icon(height, width)
+            self.assertEqual(mask.shape, (height, width))
+            self.assertIn(clean_style.WAYPOINT_COLORS["B"], {tuple(c) for c in rgb[mask]})
 
     def test_passage_is_green_and_door_is_orange(self):
         for colors, family in (((PURPLE, RED), "purple"), ((ORANGE, ORANGE), "orange")):
@@ -132,8 +121,9 @@ class BuildModTest(unittest.TestCase):
         self.addCleanup(self.folder.cleanup)
         self.source, self.output = Path(self.folder.name, "game"), Path(self.folder.name, "out")
         self.palette = make_palette()
-        icons = [build_mod.to_palette(*icon, self.palette) for icon in (wall_icon(), waypoint_icon(), empty_icon())]
+        icons = [build_mod.to_palette(*icon, self.palette) for icon in (wall_icon(), empty_icon())]
         icons.append(icons[0][14:, :12])  # a cropped frame
+        icons += [icons[0]] * (build_mod.WAYPOINT_FRAME + 2 - len(icons))
         self.sheet = Dc6([Frame(p) for p in icons])
         self.write("Data/Global/UI/Automap/MaxiMap.dc6", write_dc6(self.sheet))
         self.write("Data/Global/Palette/ACT1/Pal.dat", self.palette[:, ::-1].tobytes())
@@ -145,19 +135,22 @@ class BuildModTest(unittest.TestCase):
 
     def built_sheet(self, **options):
         mod = build_mod.build(self.source, self.output, "CleanMap", **options)
-        return read_dc6((mod / "CleanMap.mpq/data/global/ui/automap/MaxiMap.dc6").read_bytes())
+        return read_dc6((mod / "data/global/ui/automap/MaxiMap.dc6").read_bytes())
 
     def test_builds_a_mod_folder(self):
         sheet = self.built_sheet()
-        info = json.loads((self.output / "CleanMap/CleanMap.mpq/modinfo.json").read_text())
-        self.assertEqual(info, {"name": "CleanMap", "savepath": "CleanMap/"})
         self.assertEqual([f.pixels.shape for f in sheet.frames], [f.pixels.shape for f in self.sheet.frames])
         self.assertFalse(np.array_equal(sheet.frames[0].pixels, self.sheet.frames[0].pixels))
-        np.testing.assert_array_equal(sheet.frames[3].pixels, sheet.frames[0].pixels[14:, :12])
+        np.testing.assert_array_equal(sheet.frames[2].pixels, sheet.frames[0].pixels[14:, :12])
 
     def test_waypoint_only_changes_nothing_else(self):
         changed = [not np.array_equal(a.pixels, b.pixels) for a, b in zip(self.built_sheet(waypoint_only=True).frames, self.sheet.frames)]
-        self.assertEqual(changed, [False, True, False, False])
+        self.assertEqual(np.flatnonzero(changed).tolist(), [build_mod.WAYPOINT_FRAME])
+
+    def test_uses_only_colors_shared_by_every_act(self):
+        colors = self.palette[None, 1:].copy()
+        used = build_mod.to_palette(colors, np.ones(colors.shape[:2], bool), self.palette)
+        self.assertFalse(np.isin(used, np.arange(225, 255)).any())
 
     def test_reports_missing_files(self):
         with self.assertRaisesRegex(FileNotFoundError, "pal.dat"):

@@ -1,11 +1,11 @@
 # mod-d2r
 
-A personal, offline mod for Diablo II: Resurrected.
+A personal, offline mod for the original Diablo II: Lord of Destruction.
 
 | Component | What it does | Status |
 |---|---|---|
-| [Map Target](plugins/map-target/README.md) | Locks a place on the automap and shows an on-screen indicator to it | Built; not tested in the game yet |
-| [Automap tool](tools/automap/README.md) | Rebuilds the automap icons in a clean, readable style | Tested with sample data; needs your extracted game files |
+| [Map Target](plugins/map-target/README.md) | Locks a place on the automap and shows an on-screen indicator to it | For Resurrected only; must be rewritten for the original game |
+| [Automap tool](tools/automap/README.md) | Rebuilds the automap icons in a clean, readable style | Built from real game files; not checked in the game yet |
 
 ![Map Target in a simulated scene](docs/images/map-target-simulated.png)
 
