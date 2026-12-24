@@ -73,6 +73,7 @@ int main() {
 		g_rooms[i].next  = i < 2 ? &g_rooms[i + 1] : nullptr;
 		g_loaded[i].room2 = &g_rooms[i];
 	}
+	g_rooms[0].loads   = 1;
 	g_rooms[0].room1   = &g_loaded[0];  // the player is here
 	g_rooms[2].presets = &chest;
 

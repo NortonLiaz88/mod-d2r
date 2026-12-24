@@ -38,12 +38,18 @@ static auto Find(int x, int y) -> int {
 static void __stdcall AddRoom(Act* act, uint32_t level, int x, int y, Room1*) {
 	const int i = Find(x, y);
 	CHECK(act == g_act && g_rooms[i].level->number == level);
+	if (g_rooms[i].loads == 0) g_rooms[i].loads = 1;  // like the game, it counts only the first one
 	g_rooms[i].room1 = &g_loaded[i];
 	++g_added;
 }
 static void __stdcall RemoveRoom(Act*, uint32_t, int x, int y, Room1*) {
-	g_rooms[Find(x, y)].room1 = nullptr;
+	auto& room = g_rooms[Find(x, y)];
+	CHECK(room.loads > 0);
+	if (room.loads > 0) --room.loads;
 	++g_removed;
+	// The game also frees the rooms around this one that nobody asked for.
+	for (auto& other : g_rooms)
+		if (other.loads == 0) other.room1 = nullptr;
 }
 static auto __stdcall GetObjectRow(uint32_t id) -> const uint8_t* { return g_objectRows[id]; }
 static auto __stdcall GetLevelRow(uint32_t level) -> const uint8_t* { return g_levelRows[level]; }
@@ -90,7 +96,8 @@ static void TestTargets(const Api& game) {
 	target_finder::WalkMap map;
 	const auto targets = target_finder::CollectTargets(game, g_levels[0], 500, 250, map);
 	CHECK(g_added == g_removed && g_added > 0);
-	CHECK(g_rooms[0].room1 && !g_rooms[1].room1 && !g_rooms[2].room1 && !g_rooms[3].room1);
+	CHECK(g_rooms[0].loads == 0 && g_rooms[1].loads == 1);  // as they were
+	CHECK(g_rooms[1].room1 && !g_rooms[2].room1 && !g_rooms[3].room1);
 	CHECK(targets.size() == 7);
 	if (targets.size() != 7) return;
 	const auto is = [&](int i, Target::Kind kind, const wchar_t* name, int x, int y) {
@@ -266,7 +273,9 @@ int main(int count, char** arguments) {
 	}
 	g_levels[0].firstRoom = &g_rooms[0];
 	g_rooms[0].next       = &g_rooms[1];
-	g_rooms[0].room1      = &g_loaded[0];  // the player is here
+	g_rooms[0].room1      = &g_loaded[0];  // still loaded, but nobody holds it
+	g_rooms[1].room1      = &g_loaded[1];  // the player is here
+	g_rooms[1].loads      = 1;
 	Room2* near0[]        = { &g_rooms[1], &g_rooms[2] };
 	g_rooms[0].neighbors     = near0;
 	g_rooms[0].neighborCount = 2;

@@ -33,7 +33,9 @@ struct RoomTile {  // an exit of a room to another area
 struct Room2 {  // a room of the map plan; it always exists
 	uint32_t    unknown0[2];
 	Room2**     neighbors;  // the rooms around this one, which can belong to another area
-	uint32_t    unknownC[6];
+	uint16_t    unknownC;
+	uint16_t    loads;  // how many times the room was asked for by its position
+	uint32_t    unknown10[5];
 	Room2*      next;
 	uint32_t    unknown28;
 	uint32_t    neighborCount;
@@ -93,6 +95,7 @@ static_assert(offsetof(PresetUnit, type) == 0x14 && offsetof(PresetUnit, y) == 0
 static_assert(offsetof(Room2, next) == 0x24 && offsetof(Room2, room1) == 0x30 && offsetof(Room2, x) == 0x34);
 static_assert(offsetof(Room2, level) == 0x58 && offsetof(Room2, presets) == 0x5C);
 static_assert(offsetof(Room2, neighbors) == 0x08 && offsetof(Room2, neighborCount) == 0x2C && offsetof(Room2, exits) == 0x4C);
+static_assert(offsetof(Room2, loads) == 0x0E);
 static_assert(offsetof(RoomTile, warp) == 0x10 && offsetof(Collision, flags) == 0x20);
 static_assert(offsetof(Room1, room2) == 0x10 && offsetof(Room1, collision) == 0x20);
 static_assert(offsetof(Level, firstRoom) == 0x10 && offsetof(Level, number) == 0x1D0);

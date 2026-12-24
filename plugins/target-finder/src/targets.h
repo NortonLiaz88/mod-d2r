@@ -197,14 +197,14 @@ struct Border {
 };
 
 inline void CollectPassages(const d2::Api& game, const d2::Room2& room, std::vector<Border>& borders) {
-	const auto* here = room.room1->collision;
-	if (!room.neighbors || !here || !here->flags) return;
+	if (!room.neighbors) return;
 	for (uint32_t i = 0; i < room.neighborCount; ++i) {
 		auto* neighbor = room.neighbors[i];
 		if (!neighbor || !neighbor->level || neighbor->level == room.level) continue;
 		const LoadedRoom loaded(game, *neighbor);
+		const auto*      here  = room.room1 ? room.room1->collision : nullptr;
 		const auto*      there = neighbor->room1 ? neighbor->room1->collision : nullptr;
-		if (!there || !there->flags) continue;
+		if (!here || !here->flags || !there || !there->flags) continue;
 		const auto passage = FindPassage(*here, *there);
 		if (passage.length < MIN_PASSAGE) continue;
 		const auto number = neighbor->level->number;
@@ -224,8 +224,8 @@ inline auto CollectTargets(const d2::Api& game, const d2::Level& level, int play
 		const LoadedRoom loaded(game, *room);
 		if (!room->room1) continue;
 		CollectPresets(game, *room, targets);
-		CollectPassages(game, *room, borders);
 		if (room->room1->collision) map.Add(*room->room1->collision);
+		CollectPassages(game, *room, borders);
 	}
 	map.Finish();
 	for (const auto& border : borders) {

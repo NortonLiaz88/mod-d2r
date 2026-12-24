@@ -3,10 +3,11 @@
 
 namespace target_finder {
 
-// Keeps a room loaded while this object exists.
+// Keeps a room loaded while this object exists. A room can be loaded without being held: the game frees it as soon as a
+// room next to it is removed. So this class looks at the count of holders, not at whether the room is loaded.
 class LoadedRoom {
 public:
-	LoadedRoom(const d2::Api& game, d2::Room2& room) : m_game(game), m_room(room), m_mine(room.room1 == nullptr) {
+	LoadedRoom(const d2::Api& game, d2::Room2& room) : m_game(game), m_room(room), m_mine(room.loads == 0) {
 		if (m_mine) game.addRoom(*game.act, room.level->number, room.x, room.y, nullptr);
 	}
 	~LoadedRoom() {
