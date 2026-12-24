@@ -9,6 +9,7 @@
 #include "hints.h"
 #include "loot.h"
 #include "map_icons.h"
+#include "shortcuts.h"
 #include "menu.h"
 #include "potions.h"
 #include "reveal.h"
@@ -69,6 +70,11 @@ d2::HintApi                        g_hintGame;
 d2::StatusApi                      g_statusGame;
 target_finder::MapPlaces           g_places;
 d2::LootApi                        g_lootGame;
+d2::SkillApi                       g_skillGame;
+target_finder::QuickCast           g_quickCast;
+Key                                g_portalKey { 'X' }, g_rejuvenationKey { 'F' };  // 0 is no key
+int                                g_lastCode = 0;  // the key or mouse button of the last message
+DWORD                              g_useTime  = 0;  // when a key used an item of the backpack
 target_finder::LootSettings        g_loot;
 target_finder::LootWatch           g_lootWatch;
 DWORD                              g_lootTime  = 0;     // when the plugin looked for good items
@@ -538,6 +544,47 @@ auto IsPressed(Key& key, bool active) -> bool {
 	return pressed;
 }
 
+auto KeyName(const Key& key) -> std::wstring {
+	if (key.code == 0) return L"Off";
+	return key.code >= VK_F1 ? L"F" + std::to_wstring(key.code - VK_F1 + 1) : std::wstring(1, static_cast<wchar_t>(key.code));
+}
+
+// Game.exe jumps here when the player presses the key of a skill.
+void __fastcall OnSkillKey(int slot) {
+	const bool canCast = *g_game.mode <= d2::LAST_OFFLINE_MODE && g_lastLevel != 0 && !target_finder::IsTown(g_lastLevel) && !g_menu.IsOpen() && !IsHeld(VK_RBUTTON);
+	g_quickCast.OnSkillKey(g_skillGame, g_draw, slot, g_lastCode, canCast);
+}
+
+void UseShortcuts(d2::Unit* player, uint32_t level, bool active) {
+	constexpr DWORD PAUSE = 700;  // for the game to use the item
+	g_quickCast.Update(g_skillGame, g_draw, [&](int code) { return active && IsHeld(code); });
+	const bool listens = active && *g_skillGame.chatOn == 0 && *g_game.mode <= d2::LAST_OFFLINE_MODE;
+	const bool portal  = g_portalKey.code != 0 && IsPressed(g_portalKey, listens);
+	const bool drink   = g_rejuvenationKey.code != 0 && IsPressed(g_rejuvenationKey, listens);
+	if ((!portal && !drink) || !player->inventory || g_itemGame.getStat(player, d2::STAT_LIFE, 0) <= 0) return;
+	if (const auto& key = portal ? g_portalKey : g_rejuvenationKey; target_finder::IsGameKey(g_skillGame, key.code)) {
+		g_game.print((KeyName(key) + L" has another use in the game. Choose another key in the menu.").c_str(), COLOR_RED);
+		return;
+	}
+	if (GetTickCount() - g_useTime < PAUSE) return;
+	if (portal && target_finder::IsTown(level)) {
+		g_game.print(L"You are already in town.", COLOR_RED);
+		return;
+	}
+	auto* item = portal ? target_finder::FindPortal(g_itemGame, player) : target_finder::FindRejuvenation(g_itemGame, player);
+	if (!item) {
+		g_game.print(portal ? L"No town portal in the backpack." : L"No rejuvenation potion in the backpack.", COLOR_RED);
+		return;
+	}
+	if (!portal && g_potions.IsWasted(g_itemGame, player, item)) {
+		g_game.print(L"Potion kept: you do not need it now.", COLOR_GREEN);
+		return;
+	}
+	g_useTime = GetTickCount();
+	target_finder::UseFromBackpack(g_itemGame, item, target_finder::PixelsToWorld(g_draw.unitX(player), g_draw.unitY(player)));
+	Log("shortcut: %s", portal ? "portal" : "rejuvenation");
+}
+
 void OnMainLoop() {
 	auto*       player = g_game.getPlayer();
 	const auto* level  = CurrentLevel(player);
@@ -550,6 +597,7 @@ void OnMainLoop() {
 			g_potions.Forget();
 			g_lootWatch.Forget();
 			g_places.Forget();
+			g_quickCast.Forget(g_skillGame);
 			g_menu.Close();
 		}
 		g_waiting   = false;
@@ -620,6 +668,7 @@ void OnMainLoop() {
 			g_game.print(!g_hintsOn ? L"Item hints off." : IsPanelOpen(d2::PANEL_INVENTORY) ? L"Item hints on." : L"Item hints on. Open the inventory.", COLOR_GREEN);
 		}
 	}
+	UseShortcuts(player, level->number, active);
 	UpdateHints(player, *level);
 	if (reveal || entered) {
 		g_waiting = true;
@@ -628,11 +677,9 @@ void OnMainLoop() {
 	if (g_waiting) Reveal();
 }
 
-auto KeyName(const Key& key) -> std::wstring { return L"F" + std::to_wstring(key.code - VK_F1 + 1); }
-
 // Moves to the next key from F1 to F12 that has no other use here.
 void ChangeKey(Key& key, const wchar_t* section, int direction) {
-	const Key* keys[] = { &g_revealKey, &g_targetKey, &g_hintKey, &g_menuKey };
+	const Key* keys[] = { &g_revealKey, &g_targetKey, &g_hintKey, &g_menuKey, &g_portalKey, &g_rejuvenationKey };
 	do key.code = VK_F1 + (key.code - VK_F1 + direction + 12) % 12;
 	while (std::any_of(std::begin(keys), std::end(keys), [&](const Key* other) { return other != &key && other->code == key.code; }));
 	key.down = true;  // it must be up before it counts as pressed
@@ -642,6 +689,25 @@ void ChangeKey(Key& key, const wchar_t* section, int direction) {
 constexpr const wchar_t* COLUMN_WORDS[] = { L"life", L"mana", L"rejuvenation", L"any" };  // as in the settings file
 
 constexpr std::array<const wchar_t*, target_finder::HIDDEN_LOOT> HIDDEN_WORDS = { L"Nothing", L"Junk", L"+ Plain", L"+ Magic" };
+
+// Moves to the next letter or F key without another use here or in the game. "Off" comes between F12 and A.
+void ChangeShortcut(Key& key, const wchar_t* name, int direction) {
+	std::vector<int> codes { 0 };
+	for (int code = 'A'; code <= 'Z'; ++code) codes.push_back(code);
+	for (int code = VK_F1; code <= VK_F12; ++code) codes.push_back(code);
+	const Key* keys[] = { &g_revealKey, &g_targetKey, &g_hintKey, &g_menuKey, &g_portalKey, &g_rejuvenationKey };
+	const auto isFree = [&](int code) {
+		return code == 0
+			|| (!target_finder::IsGameKey(g_skillGame, code) && std::none_of(std::begin(keys), std::end(keys), [&](const Key* other) { return other != &key && other->code == code; }));
+	};
+	const int count = static_cast<int>(codes.size());
+	int       index = static_cast<int>(std::find(codes.begin(), codes.end(), key.code) - codes.begin()) % count;
+	do index = (index + direction + count) % count;
+	while (!isFree(codes[index]));
+	key.code = codes[index];
+	key.down = true;  // it must be up before it counts as pressed
+	Save(L"shortcuts", name, KeyName(key));
+}
 
 void BuildMenu() {
 	using target_finder::MenuRow;
@@ -663,6 +729,9 @@ void BuildMenu() {
 	const auto note   = [](const wchar_t* label) { return MenuRow { MenuRow::Note, label, {}, {}, {}, {} }; };
 	const auto key    = [](const wchar_t* label, Key& key, const wchar_t* section) {
 		return MenuRow { MenuRow::Value, label, [&key, section](int direction) { ChangeKey(key, section, direction); }, {}, [&key] { return KeyName(key); }, {} };
+	};
+	const auto shortcut = [](const wchar_t* label, Key& key, const wchar_t* name) {
+		return MenuRow { MenuRow::Value, label, [&key, name](int direction) { ChangeShortcut(key, name, direction); }, {}, [&key] { return KeyName(key); }, {} };
 	};
 	const auto choice = [](const wchar_t* label, int& setting, const std::array<const wchar_t*, target_finder::HIDDEN_LOOT>& words, const wchar_t* section, const wchar_t* name) {
 		const int  count  = static_cast<int>(words.size());
@@ -756,6 +825,9 @@ void BuildMenu() {
 			} },
 		{ L"Keys", target_finder::ICON_TAB_KEYS,
 			{
+				option(L"Skill keys use the skill at once", g_quickCast.enabled, L"shortcuts", L"quick_cast"),
+				shortcut(L"Open a town portal", g_portalKey, L"portal"),
+				shortcut(L"Drink rejuvenation from the backpack", g_rejuvenationKey, L"rejuvenation"),
 				key(L"This menu", g_menuKey, L"menu"),
 				key(L"Reveal the area", g_revealKey, L"reveal"),
 				note(L"with Ctrl: potions and gold on or off"),
@@ -793,6 +865,17 @@ auto TakeForMenu(const MSG& message) -> bool {
 }
 
 // Game.exe calls this instead of PeekMessageA.
+// The key or mouse button that the message says is down, or the one before.
+auto CodeOf(const MSG& message, int before) -> int {
+	switch (message.message) {
+	case WM_KEYDOWN:
+	case WM_SYSKEYDOWN: return static_cast<int>(message.wParam);
+	case WM_MBUTTONDOWN: return VK_MBUTTON;
+	case WM_XBUTTONDOWN: return HIWORD(message.wParam) == XBUTTON1 ? VK_XBUTTON1 : VK_XBUTTON2;
+	default: return before;
+	}
+}
+
 auto WINAPI OnPeekMessage(MSG* message, HWND window, UINT first, UINT last, UINT remove) -> BOOL {
 	static bool busy = false;
 	if (reinterpret_cast<uintptr_t>(__builtin_return_address(0)) == g_base + d2::MAIN_LOOP_RETURN && !busy) {
@@ -801,8 +884,10 @@ auto WINAPI OnPeekMessage(MSG* message, HWND window, UINT first, UINT last, UINT
 		DropClicks();
 		// The main loop only looks at the message here, and takes it later.
 		MSG next;
-		while (g_peekMessage(&next, window, first, last, PM_NOREMOVE) && TakeForMenu(next))
-			if (!g_peekMessage(&next, next.hwnd, next.message, next.message, PM_REMOVE)) break;
+		while (g_peekMessage(&next, window, first, last, PM_NOREMOVE)) {
+			g_lastCode = CodeOf(next, g_lastCode);
+			if (!TakeForMenu(next) || !g_peekMessage(&next, next.hwnd, next.message, next.message, PM_REMOVE)) break;
+		}
 		busy = false;
 	}
 	return g_peekMessage(message, window, first, last, remove);
@@ -815,6 +900,17 @@ auto ReadKey(const wchar_t* path, const wchar_t* section, int fallback) -> int {
 	return swscanf(key, L"F%d", &number) == 1 && number >= 1 && number <= 12 ? VK_F1 + number - 1 : fallback;
 }
 
+// A letter, a key from F1 to F12, or Off.
+auto ReadShortcut(const wchar_t* path, const wchar_t* name, int fallback) -> int {
+	wchar_t key[16];
+	GetPrivateProfileStringW(L"shortcuts", name, L"", key, 16, path);
+	int number = 0;
+	if (swscanf(key, L"F%d", &number) == 1 && number >= 1 && number <= 12) return VK_F1 + number - 1;
+	if (_wcsicmp(key, L"off") == 0) return 0;
+	const auto letter = towupper(key[0]);
+	return key[0] != 0 && key[1] == 0 && letter >= 'A' && letter <= 'Z' ? letter : fallback;
+}
+
 void ReadSettings() {
 	const auto  file = SettingsPath();
 	const auto* path = file.c_str();
@@ -822,6 +918,9 @@ void ReadSettings() {
 	g_targetKey.code = ReadKey(path, L"target", VK_F9);
 	g_hintKey.code   = ReadKey(path, L"hints", VK_F10);
 	g_menuKey.code   = ReadKey(path, L"menu", VK_F12);
+	g_portalKey.code       = ReadShortcut(path, L"portal", 'X');
+	g_rejuvenationKey.code = ReadShortcut(path, L"rejuvenation", 'F');
+	g_quickCast.enabled    = GetPrivateProfileIntW(L"shortcuts", L"quick_cast", 1, path) != 0;
 	g_places.enabled = GetPrivateProfileIntW(L"target", L"icons", 1, path) != 0;
 	g_marks          = GetPrivateProfileIntW(L"target", L"mark", 1, path) != 0;
 	g_auto           = GetPrivateProfileIntW(L"reveal", L"automatic", 0, path) != 0;
@@ -930,11 +1029,14 @@ void Start(HMODULE self) {
 	g_tileGame    = d2::LoadTileApi(g_base);
 	g_statusGame  = d2::LoadStatusApi(g_base);
 	g_lootGame    = d2::LoadLootApi(g_base);
+	g_skillGame   = d2::LoadSkillApi(g_base);
 	g_findLabelPlace = g_base + d2::GROUND_LABEL_CALL_TARGET;
 	for (const auto call : d2::WALL_DRAW_CALLS)
 		if (!PatchCall(call, OnDrawWall)) return Log("off: could not change the game in memory");
 	for (const auto call : d2::FADED_WALL_DRAW_CALLS)
 		if (!PatchCall(call, OnDrawFadedWall)) return Log("off: could not change the game in memory");
+	for (const auto jump : d2::SKILL_KEY_JUMPS)
+		if (!PatchCall(jump, reinterpret_cast<void (*)()>(OnSkillKey))) return Log("off: could not change the game in memory");
 	if (!PatchCall(d2::USE_FROM_BELT_CALL, OnUseFromBelt) || !PatchCall(d2::USE_FROM_BACKPACK_CALL, reinterpret_cast<void (*)()>(OnUseFromBackpack))
 		|| !PatchCall(d2::TILE_LOADED_CALL, reinterpret_cast<void (*)()>(OnTileLoaded)) || !PatchCall(d2::TILE_ICON_CALL, reinterpret_cast<void (*)()>(OnTileIcon))
 		|| !PatchCall(d2::PART_DRAW_CALL, OnDrawPart) || !PatchCall(d2::WORLD_PART_DRAW_CALLS[0], OnDrawWorldPart) || !PatchCall(d2::WORLD_PART_DRAW_CALLS[1], OnDrawWorldPart)

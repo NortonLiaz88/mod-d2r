@@ -4,6 +4,7 @@ A plugin for the original Diablo II: Lord of Destruction, version 1.14d, in sing
 
 It reveals the whole automap of the area where you are, with its exits, waypoint, chests and quest objects.
 It also lets you pick a target in that area, or an important area of the act, and follow an arrow to it.
+It uses skills, a town portal and a rejuvenation potion with one key.
 It organizes your potions: it fills the belt, picks up the ones you need, and does not let you waste them.
 It also picks up gold, organizes the backpack, and says which items to wear, put in the cube, keep or sell.
 It gives the items on the ground clearer names, hides the ones without value, and tells you when a good one drops.
@@ -14,7 +15,8 @@ item hints, the menu, the lines of status, the loot filter and the icons work in
 lights on the trees work there too, also with a Glide wrapper (`-3dfx`). The marked points pass their tests with a fake game,
 but have not been checked in a running game yet. The same goes for the icons of waypoints that the parchment map used to hide.
 
-With a Glide wrapper, the icons and the boxes of the menu are darker than they should be.
+The shortcuts pass their tests with a fake game, but have not been tested in a running game yet. The same goes for the
+correction of the icons and boxes of the menu, which were too dark with a Glide wrapper.
 
 ## Install
 
@@ -30,6 +32,9 @@ To uninstall, delete both files.
 | Key | Action |
 | --- | --- |
 | F12 | Open or close the menu |
+| Keys of the skills | Use the skill at the mouse, for as long as you hold the key |
+| X | Open a town portal |
+| F | Drink a rejuvenation potion of the backpack |
 | F11 | Reveal the automap of the current area |
 | F9 | Go to the next target of the current area |
 | Ctrl + F9 | Go to the next important area of the act, in the order of the story |
@@ -76,6 +81,18 @@ plugin saves it in `target-finder.ini`. The game goes on behind the menu, so ope
 Use the mouse, or the keyboard: Tab changes the tab, the arrows choose a row and change its value, Enter or Space presses it,
 and Esc closes the menu. A click on the menu does not move your character. Gray rows have no effect until you turn on the
 first row of their tab. In Keys, a key that already has another use here is skipped.
+
+### Shortcuts
+
+The keys that you gave to skills in the game (F1 to F8 at first) also use the skill, where the mouse is, until you let the
+key go. The skill stays on the right button, like in the original game. The key only selects the skill in towns, for skills
+of the left button, and when the mouse is over a panel or the bar.
+
+X opens a town portal with a tome or a scroll of the backpack. F drinks a rejuvenation potion of the backpack: a full one when
+you have less than 65% of your life, and a small one otherwise.
+
+The tab Keys of the menu changes these keys and turns the quick use of skills off. If you give the same key another use in the
+options of the game, the shortcut stops and says so.
 
 ### Potions
 
@@ -188,6 +205,11 @@ item hints and the menu over them, and two calls made just before the game uses 
 
 For the loot, three calls change: the two that write the name of an item on the ground, and the one that finds a place for a
 label. For a hidden item, the last one answers that there is no place, and the game leaves that label out by itself.
+
+For the shortcuts, the 17 jumps to the function that selects a skill go through the plugin. After the game selects the skill,
+the plugin calls the function that handles a click of the right button, and again when the key goes up.
+
+D2GL draws dark boxes and texts after all lines. So the box behind the menu has holes where lines paint an icon or a frame.
 
 The main loop looks at each message of Windows before it takes it. While the menu is open, the plugin removes the clicks and
 keys that are for the menu at that point, so the game never sees them.
