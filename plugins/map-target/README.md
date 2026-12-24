@@ -2,6 +2,8 @@
 
 A D2RLoader plugin that locks a place on the automap and shows an on-screen indicator to it.
 
+**This version is for Diablo II: Resurrected only.** The original game cannot load it.
+
 It passes its tests in a simulated game. It has not been tested in Diablo II: Resurrected yet.
 
 ## Install

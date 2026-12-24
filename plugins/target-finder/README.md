@@ -1,0 +1,58 @@
+# Target Finder
+
+A plugin for the original Diablo II: Lord of Destruction, version 1.14d, in single player.
+
+It reveals the whole automap of the area where you are, with its exits, waypoint, chests and quest objects.
+It also lets you pick a target in that area, or an important area of the act, and follow an arrow to it.
+
+Revealing the map, the arrow, the routes to other areas and the way on foot work in the running game. The marked points
+pass their tests with a fake game, but have not been tested in a running game yet.
+
+## Install
+
+1. Back up your saves (`Saved Games\Diablo II`). The game saves the revealed map with the character.
+2. Copy `version.dll` and `target-finder.ini` from `dist/target-finder/` to the folder of `Game.exe`.
+   If that folder already has a `version.dll`, stop: it belongs to another mod.
+3. Start the game as usual. "Target Finder loaded." appears when you enter a game.
+
+To uninstall, delete both files.
+
+## Use
+
+| Key | Action |
+| --- | --- |
+| F11 | Reveal the automap of the current area |
+| F9 | Go to the next target of the current area |
+| Ctrl + F9 | Go to the next important area of the act, in the order of the story |
+| Middle mouse button | Mark the point under the mouse on the open automap |
+| Shift + F9 | Hide the arrow |
+
+The targets come in this order: quest objects, exits, waypoint, bosses with a fixed place, special chests.
+In each group, the first one is the closest to where you were when you first pressed the key in that area.
+
+The arrow turns around your character and shows the name and the distance. When the target is close, the arrow points down
+at it. The arrow and the distance follow the way on foot, around walls and water, and the open automap shows that way.
+If the plugin finds no way, for example to a point in the water, the arrow and the line go straight to the target.
+
+On the way to another area, the arrow points at the exit that leads there and shows how many areas are left. It changes by itself in each new area. In the
+last area it points at the quest object or the boss, if the map places one. The way does not use waypoints or portals that
+open during the game, so Canyon of the Magi and the temple of Nihlathak are not reachable from their towns.
+
+`target-finder.ini` changes the keys, turns off the marks, or reveals each area when you enter it.
+
+If something goes wrong, `target-finder.log`, in the same folder, says what happened.
+
+## How it works
+
+`Game.exe` loads `version.dll` from its own folder before the one in Windows. The plugin passes the original functions on to
+Windows, and changes no file of the game. In memory, it replaces two things: the pointer to `PeekMessageA`, to run once in
+each turn of the main loop, and one call in the function that draws a frame, to draw the arrow under the game's panels.
+
+It turns itself off if `Game.exe` is not version 1.14d, and it never reveals the map or lists targets in a network game.
+
+The addresses in `src/game.h` were checked in the disassembly of `Game.exe` 1.14.3.71.
+Most were first found in [d2bs](https://github.com/noah-/d2bs/blob/master/D2Ptrs.h).
+
+## Build
+
+`./build.sh` runs the tests and builds the DLL into `dist/target-finder/`. It runs on Linux or WSL.
