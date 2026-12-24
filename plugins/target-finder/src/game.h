@@ -107,20 +107,42 @@ struct Inventory {
 	int32_t   gridCount;
 };
 
+struct SkillRow {
+	uint16_t id;
+	uint16_t unknown2;
+	uint32_t flags;
+};
+
+struct Skill {  // one that a character has
+	const SkillRow* row;
+	Skill*          next;
+	uint32_t        unknown8[11];
+	int32_t         item;  // the id of the one that gives it, or -1
+};
+
+struct SkillList {
+	uint32_t unknown0[2];
+	Skill *  left, *right;  // of the buttons of the mouse
+};
+
 struct Unit {  // a character, monster, object or item
 	uint32_t   type;
 	uint32_t   row;  // of the table for its type
 	uint32_t   unknown8;
 	uint32_t   id;
 	uint32_t   mode;
-	uint32_t   unknown14[19];
+	const char* name;  // of a player, at the start of more data
+	uint32_t   unknown18[18];
 	Inventory* inventory;
-	uint32_t   unknown64[33];
+	uint32_t   unknown64[17];
+	SkillList* skills;
+	uint32_t   unknownAC[15];
 	Unit*      nextInRoom;
 };
 
 static_assert(offsetof(Unit, id) == 0x0C && offsetof(Unit, mode) == 0x10);
 static_assert(offsetof(Unit, inventory) == 0x60 && offsetof(Unit, nextInRoom) == 0xE8);
+static_assert(offsetof(Unit, skills) == 0xA8 && offsetof(Skill, item) == 0x34 && offsetof(SkillList, right) == 0x0C);
 static_assert(offsetof(Inventory, grids) == 0x14 && offsetof(Inventory, gridCount) == 0x18);
 static_assert(offsetof(ItemGrid, width) == 8 && offsetof(ItemGrid, items) == 0x0C && sizeof(ItemGrid) == 0x10);
 static_assert(offsetof(PresetUnit, type) == 0x14 && offsetof(PresetUnit, y) == 0x18);
@@ -152,13 +174,15 @@ constexpr size_t MONSTERS = 0xA78, MONSTER_COUNT = 0xA80, MONSTER_SIZE = 0x1A8, 
 constexpr size_t SUPER_UNIQUES = 0xAD4, SUPER_UNIQUE_COUNT = 0xADC, SUPER_UNIQUE_SIZE = 0x34, SUPER_UNIQUE_TITLE = 2;
 
 constexpr uint32_t UNIT_MONSTER = 1, UNIT_ITEM = 4;  // townspeople and mercenaries are monsters too
+constexpr uint32_t PLAYER_NEUTRAL = 1, PLAYER_WALKS = 2, PLAYER_RUNS = 3, PLAYER_IS_HIT = 4, PLAYER_NEUTRAL_IN_TOWN = 5, PLAYER_WALKS_IN_TOWN = 6;
+constexpr uint32_t SKILL_PASSIVE = 1 << 4, SKILL_AURA = 1 << 5, SKILL_IN_TOWN = 1 << 8;  // flags of a skill
 constexpr uint32_t MONSTER_DYING = 0, MONSTER_DEAD = 12;  // modes of a monster
 constexpr int      ALIGNMENT_GOOD = 2;                     // the mercenary and the summoned creatures
 constexpr uint32_t ITEM_STORED = 0, ITEM_ON_GROUND = 3, ITEM_FALLING = 5;  // modes of an item
 constexpr uint8_t  PAGE_BACKPACK    = 0;
 constexpr int      BACKPACK_GRID    = 2;  // in Inventory::grids
 constexpr int      BELT_SLOTS = 16, BELT_COLUMNS = 4;
-constexpr int      STAT_LIFE = 6, STAT_MANA = 8, STAT_LEVEL = 12, STAT_EXPERIENCE = 13, STAT_GOLD = 14;
+constexpr int      STAT_LIFE = 6, STAT_MANA = 8, STAT_LEVEL = 12, STAT_EXPERIENCE = 13, STAT_GOLD = 14, STAT_QUANTITY = 70;
 constexpr uint8_t  PAGE_CUBE = 3, PAGE_STASH = 4;
 constexpr uint32_t COMMAND_PICK_UP     = 0x16;  // unit type, unit id, 0 for the belt or backpack
 constexpr uint32_t COMMAND_MOVE_TO_BELT = 0x63;  // unit id
@@ -166,6 +190,8 @@ constexpr uint32_t COMMAND_HOLD_FROM_BELT     = 0x24;  // unit id; the item goes
 constexpr uint32_t COMMAND_HOLD_FROM_BACKPACK = 0x19;  // unit id
 constexpr uint32_t COMMAND_PLACE_IN_BELT      = 0x23;  // unit id, slot
 constexpr uint32_t COMMAND_PLACE_IN_BACKPACK  = 0x18;  // unit id, column, row, page
+constexpr uint32_t COMMAND_SELECT_SKILL       = 0x3C;  // skill id, and the id of its item or -1
+constexpr uint32_t COMMAND_USE_FROM_BACKPACK  = 0x20;  // unit id, and the place of the character
 constexpr uint32_t COMMAND_DROP               = 0x17;  // unit id; from the cursor to the ground
 constexpr int      BODY_BELT      = 8;  // the place of the worn belt
 constexpr uint32_t NO_BELT        = 2;  // the row of belts.txt for a character without a belt
@@ -372,6 +398,13 @@ struct GridLayout {
 	uint8_t  squareWidth, squareHeight;
 };
 
+struct InventoryRow {  // of inventory.txt
+	int32_t    left, right, top, bottom;  // of the panel
+	GridLayout grid;
+	uint8_t    unknown28[0xC8];  // the places for worn items
+};
+
+static_assert(offsetof(InventoryRow, grid) == 0x10 && sizeof(InventoryRow) == 0xF0);
 static_assert(offsetof(GridLayout, left) == 4 && offsetof(GridLayout, squareWidth) == 0x14);
 
 // What the lines of status use, besides ItemApi.
@@ -379,6 +412,30 @@ struct StatusApi {
 	uint32_t(__stdcall* getExperience)(int character, int level);  // the total that ends this level
 	uint32_t(__stdcall* getMaxLevel)(int character);
 	int *lifeNumbers, *manaNumbers;  // 1 shows them at any moment, and 0 only under the mouse; a click on the globe changes it
+};
+
+#pragma pack(push, 1)
+struct GameKey {  // a choice of the player in the options of the game
+	uint32_t action;
+	uint16_t code;  // of Windows for a key, 0xFFFF for none, and more than 0xFF for a mouse button
+	uint32_t isSecond;
+};
+#pragma pack(pop)
+static_assert(sizeof(GameKey) == 10);
+constexpr int KEY_COUNT = 114;
+
+struct SkillApi {
+	void(__fastcall* selectSkill)(int slot);
+	int(__fastcall* clickWorld)(int action, int x, int y, int keys);  // returns 1 while the game should repeat it
+	int(__stdcall* getClickKeys)();                                  // whether Shift and Ctrl change the click
+	void(__stdcall* setRightSkill)(Unit*, int id, int item);          // only on the screen; the command does the rest
+	void(__fastcall* sendIdAndSlot)(uint32_t command, uint32_t id, uint32_t slot);
+	int*           lastSlot;     // the slot of the last skill that a key selected
+	int*           isLeftSkill;  // by slot
+	int *          leftHeld, *rightHeld, *released, *waiting, *lastButton;
+	const int*     openPanels;  // 1 on the right, 2 on the left, 3 on both sides
+	const int*     chatOn;
+	const GameKey* keys;
 };
 
 // What the loot filter uses, besides ItemApi and HintApi.
@@ -410,6 +467,36 @@ struct HintApi {
 struct Check {
 	uint32_t offset;
 	uint8_t  bytes[12];
+};
+
+// These are only for the stamina and the cube. If another mod changed one of them, only that part stays off.
+// PlugY stops the game when a place that it wants to change is not the original one. It changes the call at 0x25C0F7, which
+// loads inventory.txt, so the plugin uses the call of the function around it.
+constexpr uint32_t STAMINA_CALL = 0x17F304, STAMINA_CALL_TARGET = 0x2272B0;              // changes a value of a unit, for one step of a run
+constexpr uint32_t INVENTORY_TABLE_CALL = 0x21945B, INVENTORY_TABLE_CALL_TARGET = 0x25B660;  // loads inventory.txt
+constexpr uint32_t INVENTORY_ROWS = 0x56D4F4, INVENTORY_ROW_COUNT = 0x56D4F0;
+constexpr uint32_t CUBE_PANEL_CALL = 0x08EF8D, CUBE_PANEL_CALL_TARGET = 0x0F6480;        // draws the last part of the panel of the cube
+constexpr uint32_t CUBE_LAYOUT = 0x3BCB70, SAVE_FOLDER_FUNCTION = 0x007050;
+constexpr int      CUBE_ROW = 9, CUBE_GRID = 5;  // of inventory.txt, and of the grids of a character
+constexpr uint32_t ITEM_SIMPLE = 0x200000;       // a flag
+
+constexpr Check STAMINA_CHECK = { STAMINA_CALL, { 0xE8, 0xA7, 0x7F, 0x0A, 0x00, 0x6A, 0x00, 0x6A, 0x0A, 0x57, 0xE8, 0x6D } };
+// How the game uses the cube. The first function gets the player in esi and looks for a recipe, and the second one makes it.
+constexpr uint32_t TRANSMUTE_CALL = 0x166AF7, TRANSMUTE_CALL_TARGET = 0x1665F0, RECIPE_CALL = 0x166A99, RECIPE_CALL_TARGET = 0x165AB0;
+constexpr uint32_t CUBE_PAGE_CALLS[] = { 0x164F6D, 0x164FF2, 0x1650C2 };  // of ItemApi::getPage, to remove, count and compare the ingredients
+constexpr uint8_t  CUBE_PAGE = 3, NO_PAGE = 0xFF;
+
+constexpr Check TRANSMUTE_CHECKS[] = {
+	{ TRANSMUTE_CALL, { 0xE8, 0xF4, 0xFA, 0xFF, 0xFF, 0x5E, 0x8B, 0xE5, 0x5D, 0xC3, 0x8D, 0x45 } },
+	{ RECIPE_CALL, { 0xE8, 0x12, 0xF0, 0xFF, 0xFF, 0x5F, 0x5B, 0x8B, 0xE5, 0x5D, 0xC2, 0x04 } },
+	{ CUBE_PAGE_CALLS[0], { 0xE8, 0xDE, 0x32, 0x0C, 0x00, 0x3C, 0x03, 0x75, 0x3C, 0x6A, 0x01, 0x6A } },
+	{ CUBE_PAGE_CALLS[1], { 0xE8, 0x59, 0x32, 0x0C, 0x00, 0x3C, 0x03, 0x75, 0x03, 0x83, 0xC3, 0x01 } },
+	{ CUBE_PAGE_CALLS[2], { 0xE8, 0x89, 0x31, 0x0C, 0x00, 0x3C, 0x03, 0x0F, 0x85, 0x78, 0x07, 0x00 } },
+};
+constexpr Check CUBE_PANEL_CHECK = { CUBE_PANEL_CALL, { 0xE8, 0xEE, 0x74, 0x06, 0x00, 0x39, 0x3D, 0x10, 0xCC, 0x7B, 0x00, 0x8A } };
+constexpr Check CUBE_CHECKS[] = {
+	{ INVENTORY_TABLE_CALL, { 0xE8, 0x00, 0x22, 0x04, 0x00, 0x8B, 0xCF, 0xE8, 0x99, 0x12, 0x05, 0x00 } },
+	{ SAVE_FOLDER_FUNCTION, { 0x55, 0x8B, 0xEC, 0x81, 0xEC, 0x10, 0x02, 0x00, 0x00, 0xA1, 0xE0, 0x9D } },
 };
 
 constexpr Check CHECKS[] = {
@@ -476,6 +563,28 @@ constexpr Check CHECKS[] = {
 	{ 0x102280, { 0x55, 0x8B, 0xEC, 0x56, 0x8B, 0xF1, 0x85, 0xF6, 0x57, 0x8B, 0xFA, 0x74 } },
 	{ 0x0B9A00, { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x18, 0x83, 0x3D, 0x5C, 0x54, 0x7C, 0x00 } },
 	{ 0x0527D0, { 0x55, 0x8B, 0xEC, 0x81, 0xEC, 0x2C, 0x02, 0x00, 0x00, 0x83, 0x2D, 0x58 } },
+	{ 0x062D00, { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x24, 0x56, 0x8B, 0xF1, 0xB9, 0x09, 0x00 } },
+	{ 0x243C50, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x0C, 0x85, 0xC0, 0x7C, 0x20, 0x8B, 0x0D } },
+	{ 0x04BEC0, { 0x33, 0xC0, 0x39, 0x05, 0x5C, 0x06, 0x7A, 0x00, 0x74, 0x05, 0xB8, 0x08 } },
+	{ 0x0AA030, { 0x55, 0x8B, 0xEC, 0x51, 0x53, 0x57, 0x8B, 0xF9, 0x83, 0x3C, 0xBD, 0xC8 } },
+	{ 0x04C2C0, { 0x83, 0x3D, 0x1C, 0x06, 0x7A, 0x00, 0x00, 0xC7, 0x05, 0xBC, 0xF2, 0x70 } },
+	{ 0x068B7D, { 0xE9, 0xAE, 0x14, 0x04, 0x00, 0xC3, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC } },
+	{ 0x068BB5, { 0xE9, 0x76, 0x14, 0x04, 0x00, 0xC3, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xE8 } },
+	{ 0x068BE8, { 0xE9, 0x43, 0x14, 0x04, 0x00, 0xC3, 0xCC, 0xCC, 0xE8, 0x3B, 0x4E, 0xFE } },
+	{ 0x068C18, { 0xE9, 0x13, 0x14, 0x04, 0x00, 0xC3, 0xCC, 0xCC, 0xE8, 0x0B, 0x4E, 0xFE } },
+	{ 0x068C48, { 0xE9, 0xE3, 0x13, 0x04, 0x00, 0xC3, 0xCC, 0xCC, 0xE8, 0xDB, 0x4D, 0xFE } },
+	{ 0x068C78, { 0xE9, 0xB3, 0x13, 0x04, 0x00, 0xC3, 0xCC, 0xCC, 0xE8, 0xAB, 0x4D, 0xFE } },
+	{ 0x068CA8, { 0xE9, 0x83, 0x13, 0x04, 0x00, 0xC3, 0xCC, 0xCC, 0xE8, 0x7B, 0x4D, 0xFE } },
+	{ 0x068CD8, { 0xE9, 0x53, 0x13, 0x04, 0x00, 0xC3, 0xCC, 0xCC, 0xE8, 0x4B, 0x4D, 0xFE } },
+	{ 0x068D08, { 0xE9, 0x23, 0x13, 0x04, 0x00, 0xC3, 0xCC, 0xCC, 0xE8, 0x1B, 0x4D, 0xFE } },
+	{ 0x068D38, { 0xE9, 0xF3, 0x12, 0x04, 0x00, 0xC3, 0xCC, 0xCC, 0xE8, 0xEB, 0x4C, 0xFE } },
+	{ 0x068D73, { 0xE9, 0xB8, 0x12, 0x04, 0x00, 0xC3, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC } },
+	{ 0x068DB3, { 0xE9, 0x78, 0x12, 0x04, 0x00, 0xC3, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC } },
+	{ 0x068DF3, { 0xE9, 0x38, 0x12, 0x04, 0x00, 0xC3, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC } },
+	{ 0x068E33, { 0xE9, 0xF8, 0x11, 0x04, 0x00, 0xC3, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC } },
+	{ 0x068E73, { 0xE9, 0xB8, 0x11, 0x04, 0x00, 0xC3, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC } },
+	{ 0x068EB3, { 0xE9, 0x78, 0x11, 0x04, 0x00, 0xC3, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC } },
+	{ 0x068EF3, { 0xE9, 0x38, 0x11, 0x04, 0x00, 0xC3, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC } },
 	{ 0x211800, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x08, 0x85, 0xC0, 0x7C, 0x05, 0x83, 0xF8 } },
 	{ 0x211830, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x08, 0x85, 0xC0, 0x7C, 0x05, 0x83, 0xF8 } },
 	{ 0x098146, { 0x39, 0x05, 0xDC, 0xEF, 0x7B, 0x00, 0xB9, 0x32, 0x00, 0x00, 0x00, 0x8D } },
@@ -517,6 +626,8 @@ constexpr uint32_t PANEL_DRAW_CALL        = 0x057037;  // a call made in each fr
 constexpr uint32_t PANEL_DRAW_CALL_TARGET = 0x053470;
 constexpr uint32_t MENU_DRAW_CALL         = 0x057104;  // a call made in each frame after the panels, before the mouse pointer
 constexpr uint32_t MENU_DRAW_CALL_TARGET  = 0x098120;
+// The jumps to selectSkill, one for each key of a skill.
+constexpr uint32_t SKILL_KEY_JUMPS[] = { 0x068B7D, 0x068BB5, 0x068BE8, 0x068C18, 0x068C48, 0x068C78, 0x068CA8, 0x068CD8, 0x068D08, 0x068D38, 0x068D73, 0x068DB3, 0x068DF3, 0x068E33, 0x068E73, 0x068EB3, 0x068EF3 };
 constexpr uint32_t GROUND_NAME_CALL       = 0x0C0A20;  // the call of writeName for one label, while the player holds Alt
 constexpr uint32_t GROUND_LABEL_CALL      = 0x0C0A77;  // the call that finds a free place for that label; 0 leaves the label out
 constexpr uint32_t GROUND_LABEL_CALL_TARGET = 0x0C0640;
@@ -638,6 +749,27 @@ inline auto LoadLootApi(uintptr_t base) -> LootApi {
 	at(api.playSound, 0x0B9A00);
 	at(api.labelX, 0x30F854);
 	at(api.labelY, 0x30F858);
+	return api;
+}
+
+inline auto LoadSkillApi(uintptr_t base) -> SkillApi {
+	const auto at = [base]<typename T>(T& target, uint32_t offset) { target = reinterpret_cast<T>(base + offset); };
+	SkillApi   api {};
+	at(api.selectSkill, 0x0AA030);
+	at(api.clickWorld, 0x062D00);
+	at(api.getClickKeys, 0x04BEC0);
+	at(api.setRightSkill, 0x243C50);
+	at(api.sendIdAndSlot, 0x0786A0);
+	at(api.lastSlot, 0x3C0708);
+	at(api.isLeftSkill, 0x3C07B8);
+	at(api.leftHeld, 0x3A0658);
+	at(api.rightHeld, 0x3A0654);
+	at(api.released, 0x3A0670);
+	at(api.waiting, 0x3A6A98);
+	at(api.lastButton, 0x30F2BC);
+	at(api.openPanels, 0x3A5210);
+	at(api.chatOn, 0x3A0620);
+	at(api.keys, 0x3A6F90);
 	return api;
 }
 

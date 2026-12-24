@@ -4,6 +4,7 @@ A plugin for the original Diablo II: Lord of Destruction, version 1.14d, in sing
 
 It reveals the whole automap of the area where you are, with its exits, waypoint, chests and quest objects.
 It also lets you pick a target in that area, or an important area of the act, and follow an arrow to it.
+It uses skills, a town portal and a rejuvenation potion with one key.
 It organizes your potions: it fills the belt, picks up the ones you need, and does not let you waste them.
 It also picks up gold, organizes the backpack, and says which items to wear, put in the cube, keep or sell.
 It gives the items on the ground clearer names, hides the ones without value, and tells you when a good one drops.
@@ -14,7 +15,8 @@ item hints, the menu, the lines of status, the loot filter and the icons work in
 lights on the trees work there too, also with a Glide wrapper (`-3dfx`). The marked points pass their tests with a fake game,
 but have not been checked in a running game yet. The same goes for the icons of waypoints that the parchment map used to hide.
 
-With a Glide wrapper, the icons and the boxes of the menu are darker than they should be.
+The shortcuts for skills work in the running game. The longer stamina and the larger cube pass their tests with a fake game,
+but have not been tested in a running game yet.
 
 ## Install
 
@@ -23,13 +25,16 @@ With a Glide wrapper, the icons and the boxes of the menu are darker than they s
    If that folder already has a `version.dll`, stop: it belongs to another mod.
 3. Start the game as usual. "Target Finder loaded. F12 opens the menu." appears when you enter a game.
 
-To uninstall, delete both files.
+To uninstall, first turn the larger cube off in the menu if you use it (see [Larger cube](#larger-cube)). Then delete both files.
 
 ## Use
 
 | Key | Action |
 | --- | --- |
 | F12 | Open or close the menu |
+| Keys of the skills | Use their skill at the mouse, for as long as you hold the key; the skills of the mouse stay the same |
+| X | Open a town portal |
+| F | Drink a rejuvenation potion of the backpack |
 | F11 | Reveal the automap of the current area |
 | F9 | Go to the next target of the current area |
 | Ctrl + F9 | Go to the next important area of the act, in the order of the story |
@@ -76,6 +81,48 @@ plugin saves it in `target-finder.ini`. The game goes on behind the menu, so ope
 Use the mouse, or the keyboard: Tab changes the tab, the arrows choose a row and change its value, Enter or Space presses it,
 and Esc closes the menu. A click on the menu does not move your character. Gray rows have no effect until you turn on the
 first row of their tab. In Keys, a key that already has another use here is skipped.
+
+### Shortcuts
+
+The keys that you gave to skills in the game (F1 to F8 at first) work like more buttons of the mouse. Each one uses its own
+skill, where the mouse is, until you let the key go. The two buttons of the mouse keep their skills: the right one shows the
+skill of the key only while the character uses it. It does not matter if you chose the skill for the left or the right button.
+An aura is the exception: it stays on the right button, because it only works there. In towns, the keys use only the skills
+that work there, and over a panel or the bar they do nothing.
+
+To give a key to a skill, click one of the two skill buttons of the bar, hold the mouse over a skill and press the key.
+
+X opens a town portal with a tome or a scroll of the backpack. F drinks a rejuvenation potion of the backpack: a full one when
+you have less than 65% of your life, and a small one otherwise.
+
+The tab Keys of the menu changes these keys and turns the quick use of skills off. If you give the same key another use in the
+options of the game, the shortcut stops and says so.
+
+### Stamina
+
+The stamina lasts three times longer when you run. The last row of the tab Potions changes this: like the game, 2, 3 or 5
+times longer, or without a limit.
+
+### Larger cube
+
+The tab Items has a switch for a Horadric Cube of 10 x 7 squares instead of 3 x 4. It is off at first, because it changes what
+the game saves:
+
+1. Turn the switch on in the game. The plugin first copies all characters to a new folder, `backup-before-large-cube-` and the
+   date, beside the saved characters.
+2. Close Diablo and open it again. The cube is now larger for all characters.
+
+Put the ingredients of a recipe in the 3 x 4 squares with a gold line, and press the button of the cube. It uses only the items
+that are completely inside of them. The other squares are for the gems, runes and other items that you only keep, and the
+recipes leave them alone. If the gold squares have no recipe, the cube tries all of its items together, like the original one.
+
+Items in the new places could be lost if the game loads the character with the small cube. So the plugin remembers who has
+items there, and the switch does not go off before those places are empty. Without the plugin nothing protects them: turn the
+switch off before you delete `version.dll`. The state of the cube is in `target-finder-cube.ini`; keep that file. Do not use the larger cube in games with other players.
+
+The game keeps each character in a file of at most 8192 bytes, and stops saving, without a message, when the items need more.
+With the larger cube on, a red message says so when the file is about 90% full. To go back to a copy, close the game and copy the files of its
+folder over the ones beside it.
 
 ### Potions
 
@@ -188,6 +235,20 @@ item hints and the menu over them, and two calls made just before the game uses 
 
 For the loot, three calls change: the two that write the name of an item on the ground, and the one that finds a place for a
 label. For a hidden item, the last one answers that there is no place, and the game leaves that label out by itself.
+
+For the shortcuts, the 17 jumps to the function that selects a skill go through the plugin. The plugin
+remembers the skill of the right button, lets the game put the skill of the key there, and presses the right button for the
+game. When the key goes up and the character is done, the plugin gives the button its own skill back, with the same command
+that the game sends when you choose a skill.
+
+For the stamina, the call that takes stamina at each step of a run goes through the plugin, which passes on only a part. For
+the cube, the plugin changes the size in the table of `inventory.txt` right after the game loads it, in memory only, and draws
+its own picture of the squares over the panel. If another mod already changed one of these places, that part stays off. When you
+press the button of the cube, the items outside of the gold squares get another page number for the game while it looks for
+a recipe and takes the ingredients, so it does not see them. PlugY also changes
+how the game loads that table, and stops the game if another mod was there first, so the plugin uses other places.
+
+D2GL draws dark boxes and texts after all lines. So the box behind the menu has holes where lines paint an icon or a frame.
 
 The main loop looks at each message of Windows before it takes it. While the menu is open, the plugin removes the clicks and
 keys that are for the menu at that point, so the game never sees them.

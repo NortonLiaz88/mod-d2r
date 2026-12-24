@@ -27,14 +27,20 @@ constexpr Icon PLACE_ICONS[] = {
 	{ ICON_MARK, MAP_ICON, 32, 217 },
 };
 
-// The icon has to fit on the screen.
-inline void DrawIcon(const d2::DrawApi& draw, const Icon& icon, int left, int top) {
+// Calls line(x1, y1, x2, y2, color) for each run of equal pixels.
+template <typename Line>
+void TraceIcon(const Icon& icon, int left, int top, Line line) {
 	for (int y = 0; y < icon.size; ++y) {
 		for (int x = 0, end = 0; x < icon.size; x = end) {
 			for (end = x + 1; end < icon.size && icon.rows[y][end] == icon.rows[y][x]; ++end) {}
-			if (icon.rows[y][x] != '.') draw.line(left + x, top + y, left + end - 1, top + y, icon.rows[y][x] == '#' ? icon.color : icon.shade, 0xFF);
+			if (icon.rows[y][x] != '.') line(left + x, top + y, left + end - 1, top + y, icon.rows[y][x] == '#' ? icon.color : icon.shade);
 		}
 	}
+}
+
+// The icon has to fit on the screen.
+inline void DrawIcon(const d2::DrawApi& draw, const Icon& icon, int left, int top) {
+	TraceIcon(icon, left, top, [&](int x1, int y1, int x2, int y2, int color) { draw.line(x1, y1, x2, y2, color, 0xFF); });
 }
 
 struct MapIcon {

@@ -4,20 +4,24 @@
 #include "arrow.h"
 #include "backpack.h"
 #include "christmas.h"
+#include "cube.h"
 #include "game.h"
 #include "hats.h"
 #include "hints.h"
 #include "loot.h"
 #include "map_icons.h"
+#include "shortcuts.h"
 #include "menu.h"
 #include "potions.h"
 #include "reveal.h"
 #include "routes.h"
+#include "stamina.h"
 #include "status.h"
 #include "targets.h"
 #include "tree_lights.h"
 
 #include <array>
+#include <atomic>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
@@ -69,11 +73,24 @@ d2::HintApi                        g_hintGame;
 d2::StatusApi                      g_statusGame;
 target_finder::MapPlaces           g_places;
 d2::LootApi                        g_lootGame;
+d2::SkillApi                       g_skillGame;
+target_finder::QuickCast           g_quickCast;
+Key                                g_portalKey { 'X' }, g_rejuvenationKey { 'F' };  // 0 is no key
+int                                g_lastCode = 0;  // the key or mouse button of the last message
+DWORD                              g_useTime  = 0;  // when a key used an item of the backpack
 target_finder::LootSettings        g_loot;
 target_finder::LootWatch           g_lootWatch;
 DWORD                              g_lootTime  = 0;     // when the plugin looked for good items
 int                                g_hideLabel = 0;     // 1 leaves out the label that the game writes now
 target_finder::StatusSettings      g_status;
+target_finder::StaminaSaver        g_stamina;
+bool                               g_canSaveStamina = false, g_canEnlargeCube = false;  // the game is as the plugin expects there
+bool                               g_cubeWanted = false;  // the setting
+bool                               g_cubeOn     = false;  // the cube is large since the game started
+std::wstring                       g_cubeNames;           // characters with items in the new places
+target_finder::CubePanel           g_cubePanel;
+target_finder::SaveSize            g_saveSize;
+DWORD                              g_cubeTime = 0, g_saveWarningTime = 0;
 std::vector<target_finder::Hint>   g_hints;
 target_finder::Menu                g_menu;
 WPARAM                             g_menuTook  = 0;  // the key that the menu used last, until it is up
@@ -108,6 +125,24 @@ auto CALLBACK LogCrash(EXCEPTION_POINTERS* info) -> LONG {
 		Log("error 0x%08lX at 0x%p (Game.exe starts at 0x%p)", code, info->ExceptionRecord->ExceptionAddress, reinterpret_cast<void*>(g_base));
 	return EXCEPTION_CONTINUE_SEARCH;
 }
+
+template <typename T>
+auto Patch(uint32_t offset, T value) -> bool {
+	auto* place = reinterpret_cast<void*>(g_base + offset);
+	DWORD old   = 0;
+	if (!VirtualProtect(place, sizeof(value), PAGE_EXECUTE_READWRITE, &old)) return false;
+	memcpy(place, &value, sizeof(value));
+	VirtualProtect(place, sizeof(value), old, &old);
+	FlushInstructionCache(GetCurrentProcess(), place, sizeof(value));
+	return true;
+}
+
+// Sends a call of the game to another function. The instruction holds the distance to its target.
+auto PatchCall(uint32_t offset, void (*target)()) -> bool {
+	return Patch(offset + 1, static_cast<uint32_t>(reinterpret_cast<uintptr_t>(target) - (g_base + offset + 5)));
+}
+
+auto IsUnchanged(const d2::Check& check) -> bool { return memcmp(reinterpret_cast<const void*>(g_base + check.offset), check.bytes, sizeof(check.bytes)) == 0; }
 
 auto CurrentLevel(d2::Unit* player) -> const d2::Level* {
 	auto* room = player ? g_game.getUnitRoom(player) : nullptr;
@@ -498,6 +533,16 @@ auto SettingsPath() -> std::wstring { return std::wstring(g_folder) + L"target-f
 void Save(const wchar_t* section, const wchar_t* name, const std::wstring& value) {
 	if (!WritePrivateProfileStringW(section, name, value.c_str(), SettingsPath().c_str())) Log("could not save %ls in [%ls]: error %lu", name, section, GetLastError());
 }
+// The state of the cube has its own file. A new version of the mod can replace the other one, and a cube that gets small
+// by accident could lose items.
+auto CubePath() -> std::wstring { return std::wstring(g_folder) + L"target-finder-cube.ini"; }
+
+auto SaveCube(const wchar_t* name, const std::wstring& value) -> bool {
+	if (WritePrivateProfileStringW(L"cube", name, value.c_str(), CubePath().c_str())) return true;
+	Log("could not save %ls of the cube: error %lu", name, GetLastError());
+	return false;
+}
+
 void Save(const wchar_t* section, const wchar_t* name, int value) { Save(section, name, std::to_wstring(value)); }
 
 void ToggleChristmas() {
@@ -538,6 +583,162 @@ auto IsPressed(Key& key, bool active) -> bool {
 	return pressed;
 }
 
+auto KeyName(const Key& key) -> std::wstring {
+	if (key.code == 0) return L"Off";
+	return key.code >= VK_F1 ? L"F" + std::to_wstring(key.code - VK_F1 + 1) : std::wstring(1, static_cast<wchar_t>(key.code));
+}
+
+// Game.exe jumps here when the player presses the key of a skill.
+void __fastcall OnSkillKey(int slot) {
+	const bool canCast = g_lastLevel != 0 && !g_menu.IsOpen() && !IsHeld(VK_RBUTTON);
+	if (*g_game.mode > d2::LAST_OFFLINE_MODE) return g_skillGame.selectSkill(slot);
+	g_quickCast.OnSkillKey(g_skillGame, g_draw, g_game.getPlayer(), slot, g_lastCode, target_finder::IsTown(g_lastLevel), canCast, GetTickCount());
+}
+
+void UseShortcuts(d2::Unit* player, uint32_t level, bool active) {
+	constexpr DWORD PAUSE = 700;  // for the game to use the item
+	g_quickCast.Update(g_skillGame, g_draw, player, [&](int code) { return active && IsHeld(code); }, GetTickCount());
+	const bool listens = active && *g_skillGame.chatOn == 0 && *g_game.mode <= d2::LAST_OFFLINE_MODE;
+	const bool portal  = g_portalKey.code != 0 && IsPressed(g_portalKey, listens);
+	const bool drink   = g_rejuvenationKey.code != 0 && IsPressed(g_rejuvenationKey, listens);
+	if ((!portal && !drink) || !player->inventory || g_itemGame.getStat(player, d2::STAT_LIFE, 0) <= 0) return;
+	if (const auto& key = portal ? g_portalKey : g_rejuvenationKey; target_finder::IsGameKey(g_skillGame, key.code)) {
+		g_game.print((KeyName(key) + L" has another use in the game. Choose another key in the menu.").c_str(), COLOR_RED);
+		return;
+	}
+	if (GetTickCount() - g_useTime < PAUSE) return;
+	if (portal && target_finder::IsTown(level)) {
+		g_game.print(L"You are already in town.", COLOR_RED);
+		return;
+	}
+	auto* item = portal ? target_finder::FindPortal(g_itemGame, player) : target_finder::FindRejuvenation(g_itemGame, player);
+	if (!item) {
+		g_game.print(portal ? L"No town portal in the backpack." : L"No rejuvenation potion in the backpack.", COLOR_RED);
+		return;
+	}
+	if (!portal && g_potions.IsWasted(g_itemGame, player, item)) {
+		g_game.print(L"Potion kept: you do not need it now.", COLOR_GREEN);
+		return;
+	}
+	g_useTime = GetTickCount();
+	target_finder::UseFromBackpack(g_itemGame, item, target_finder::PixelsToWorld(g_draw.unitX(player), g_draw.unitY(player)));
+	Log("shortcut: %s", portal ? "portal" : "rejuvenation");
+}
+
+// The folder of the characters. The game knows it, also when another mod moved it.
+auto SaveFolder() -> std::wstring {
+	char folder[1024] {};
+	reinterpret_cast<int(__fastcall*)(char*, int)>(g_base + d2::SAVE_FOLDER_FUNCTION)(folder, sizeof(folder));
+	wchar_t wide[1024] {};
+	MultiByteToWideChar(CP_ACP, 0, folder, -1, wide, std::size(wide));
+	std::wstring path = wide;
+	if (!path.empty() && path.back() != L'\\') path += L'\\';
+	return path;
+}
+
+void ToggleCube() {
+	if (!g_canEnlargeCube) return g_game.print(L"Another mod changes the cube, so it cannot be larger.", COLOR_RED);
+	if (g_cubeWanted && !g_cubeNames.empty()) {
+		g_game.print(L"First take all items out of the cube of:", COLOR_RED);
+		return g_game.print(g_cubeNames.substr(0, 100).c_str(), COLOR_RED);
+	}
+	if (!g_cubeWanted) {
+		SYSTEMTIME now;
+		GetLocalTime(&now);
+		wchar_t name[64];
+		swprintf(name, std::size(name), L"backup-before-large-cube-%04d-%02d-%02d", now.wYear, now.wMonth, now.wDay);
+		const auto folder = target_finder::BackUpCharacters(SaveFolder(), name);
+		if (folder.empty()) {
+			Log("cube: could not copy the characters");
+			return g_game.print(L"Could not copy your characters, so the cube stays the same.", COLOR_RED);
+		}
+		Log("cube: the characters are also in %ls", folder.c_str());
+		g_game.print(L"Your characters were copied to a new folder beside them.", COLOR_GREEN);
+	}
+	if (!SaveCube(L"large", g_cubeWanted ? L"0" : L"1")) return g_game.print(L"Could not save this setting, so the cube stays the same.", COLOR_RED);
+	g_cubeWanted = !g_cubeWanted;
+	g_game.print(g_cubeWanted == g_cubeOn ? L"The cube stays as it is." : L"Close Diablo and open it again to change the cube.", COLOR_GREEN);
+}
+
+// The game looks for a recipe with only the items in the gold squares first, and then with everything, like the original one.
+// The game that runs behind the screen calls this, in its own turn.
+target_finder::Ingredients g_ingredients;
+bool                       g_onlyIngredients = false, g_recipeFound = false;
+std::atomic<bool>          g_noRecipe        = false;  // the main loop tells the player
+uintptr_t                  g_transmute = 0, g_makeRecipe = 0;
+
+void __stdcall StartTransmute(const d2::Unit* player) {
+	g_onlyIngredients = *g_game.mode <= d2::LAST_OFFLINE_MODE && g_ingredients.Read(player ? player->inventory : nullptr);
+	g_recipeFound     = false;
+}
+
+auto __stdcall TryEverything() -> int { return std::exchange(g_onlyIngredients, false) && !g_recipeFound; }
+
+void __stdcall EndTransmute() {
+	if (!g_recipeFound) g_noRecipe = true;
+}
+
+auto __stdcall OnCubePage(d2::Unit* item) -> uint32_t {
+	const uint8_t page = g_itemGame.getPage(item);
+	return page == d2::CUBE_PAGE && g_onlyIngredients && !g_ingredients.Contains(item) ? d2::NO_PAGE : page;
+}
+
+void (__stdcall* g_startTransmute)(const d2::Unit*) = StartTransmute;
+int (__stdcall* g_tryEverything)()                 = TryEverything;
+void (__stdcall* g_endTransmute)()                  = EndTransmute;
+
+// The player is in esi, and the function keeps esi, edi and ebx.
+__attribute__((naked)) void OnTransmute() {
+	asm("pushl %%esi\n\tcall *%0\n\tpushl 4(%%esp)\n\tcall *%3\n\tcall *%1\n\ttestl %%eax, %%eax\n\tjz 1f\n\tpushl 4(%%esp)\n\tcall *%3\n1:\tcall *%2\n\tret $4"
+		: : "m"(g_startTransmute), "m"(g_tryEverything), "m"(g_endTransmute), "m"(g_transmute));
+}
+
+__attribute__((naked)) void OnRecipe() {
+	asm("movb $1, %0\n\tjmp *%1" : : "m"(g_recipeFound), "m"(g_makeRecipe));
+}
+
+// Remembers who has items in the new places, and says when the file of the character is almost full.
+void WatchCube(d2::Unit* player) {
+	constexpr DWORD INTERVAL = 1000, WARNING_INTERVAL = 120000;
+	const auto      now      = GetTickCount();
+	if (g_noRecipe.exchange(false)) g_game.print(L"No recipe. Put only the ingredients in the gold squares of the cube.", COLOR_RED);
+	if (!g_cubeOn || now - g_cubeTime < INTERVAL || !player->inventory || !player->name || *g_game.mode > d2::LAST_OFFLINE_MODE) return;
+	g_cubeTime = now;
+	const std::string  name(player->name, strnlen(player->name, 16));
+	const std::wstring wideName(name.begin(), name.end());
+	if (const auto names = target_finder::ChangeName(g_cubeNames, wideName, target_finder::UsesNewPlaces(player->inventory)); names != g_cubeNames) {
+		g_cubeNames = names;
+		SaveCube(L"characters", g_cubeNames);
+	}
+	WIN32_FILE_ATTRIBUTE_DATA file {};
+	if (!GetFileAttributesExW((SaveFolder() + wideName + L".d2s").c_str(), GetFileExInfoStandard, &file)) return;  // not saved yet
+	const auto time = static_cast<int64_t>(file.ftLastWriteTime.dwHighDateTime) << 32 | file.ftLastWriteTime.dwLowDateTime;
+	const int  size = g_saveSize.Update(static_cast<int>(file.nFileSizeLow), time, target_finder::SaveSize::Measure(g_itemGame, g_hintGame, player->inventory));
+	if (size < target_finder::SaveSize::WARNING || (g_saveWarningTime != 0 && now - g_saveWarningTime < WARNING_INTERVAL)) return;
+	g_saveWarningTime = now;
+	wchar_t text[120];
+	swprintf(text, std::size(text), L"The file of this character is about %d%% full. When it is full, the game stops saving.", size * 100 / target_finder::SaveSize::MOST);
+	g_game.print(text, COLOR_RED);
+	g_game.print(L"Sell or drop some items.", COLOR_RED);
+}
+
+auto __stdcall OnStamina(d2::Unit* player, int stat, int change, int layer) -> int;
+void __stdcall OnCubePanel(d2::PictureRequest* request, int x, int y, int color, int mode, const uint8_t* colors);
+
+// The changes that can wait until somebody plays. Other mods made theirs by then, and found the original game.
+void FinishChanges() {
+	g_canSaveStamina = IsUnchanged(d2::STAMINA_CHECK) && PatchCall(d2::STAMINA_CALL, reinterpret_cast<void (*)()>(OnStamina));
+	if (!g_canSaveStamina) Log("stamina: another mod changed the game there");
+	if (g_cubeOn && !(IsUnchanged(d2::CUBE_PANEL_CHECK) && PatchCall(d2::CUBE_PANEL_CALL, reinterpret_cast<void (*)()>(OnCubePanel)))) Log("cube: another mod changed the panel");
+	if (!g_cubeOn) return;
+	if (!std::all_of(std::begin(d2::TRANSMUTE_CHECKS), std::end(d2::TRANSMUTE_CHECKS), IsUnchanged)) return Log("cube: another mod changed how it works, so it uses everything in it");
+	g_transmute  = g_base + d2::TRANSMUTE_CALL_TARGET;
+	g_makeRecipe = g_base + d2::RECIPE_CALL_TARGET;
+	bool changed = PatchCall(d2::RECIPE_CALL, OnRecipe);
+	for (const auto call : d2::CUBE_PAGE_CALLS) changed = changed && PatchCall(call, reinterpret_cast<void (*)()>(OnCubePage));
+	if (!changed || !PatchCall(d2::TRANSMUTE_CALL, OnTransmute)) Log("cube: could not change how it works");
+}
+
 void OnMainLoop() {
 	auto*       player = g_game.getPlayer();
 	const auto* level  = CurrentLevel(player);
@@ -550,6 +751,9 @@ void OnMainLoop() {
 			g_potions.Forget();
 			g_lootWatch.Forget();
 			g_places.Forget();
+			g_quickCast.Forget(g_skillGame);
+			g_saveSize.Forget();
+			g_saveWarningTime = 0;
 			g_menu.Close();
 		}
 		g_waiting   = false;
@@ -560,12 +764,14 @@ void OnMainLoop() {
 	if (g_lastLevel == 0 && g_status.numbers) ShowNumbers(true);
 	if (!g_greeted) {
 		g_greeted = true;
+		FinishChanges();
 		const bool perspective = *reinterpret_cast<uint32_t*>(g_base + d2::PERSPECTIVE) != 0 && *reinterpret_cast<uint32_t*>(g_base + d2::PERSPECTIVE + 4) != 0;
 		Log("in game (mode %u, perspective %d)", *g_game.mode, perspective);
 		wchar_t text[80];
 		swprintf(text, std::size(text), L"Target Finder loaded. F%d opens the menu.", g_menuKey.code - VK_F1 + 1);
 		g_game.print(text, COLOR_GREEN);
 		if (g_christmas.enabled) g_game.print(L"Merry Christmas!", COLOR_RED);
+		if (g_cubeOn && *g_game.mode > d2::LAST_OFFLINE_MODE) g_game.print(L"The larger cube is only for single player. Do not use it here.", COLOR_RED);
 	}
 	DWORD process = 0;
 	GetWindowThreadProcessId(GetForegroundWindow(), &process);
@@ -620,6 +826,8 @@ void OnMainLoop() {
 			g_game.print(!g_hintsOn ? L"Item hints off." : IsPanelOpen(d2::PANEL_INVENTORY) ? L"Item hints on." : L"Item hints on. Open the inventory.", COLOR_GREEN);
 		}
 	}
+	UseShortcuts(player, level->number, active);
+	WatchCube(player);
 	UpdateHints(player, *level);
 	if (reveal || entered) {
 		g_waiting = true;
@@ -628,11 +836,9 @@ void OnMainLoop() {
 	if (g_waiting) Reveal();
 }
 
-auto KeyName(const Key& key) -> std::wstring { return L"F" + std::to_wstring(key.code - VK_F1 + 1); }
-
 // Moves to the next key from F1 to F12 that has no other use here.
 void ChangeKey(Key& key, const wchar_t* section, int direction) {
-	const Key* keys[] = { &g_revealKey, &g_targetKey, &g_hintKey, &g_menuKey };
+	const Key* keys[] = { &g_revealKey, &g_targetKey, &g_hintKey, &g_menuKey, &g_portalKey, &g_rejuvenationKey };
 	do key.code = VK_F1 + (key.code - VK_F1 + direction + 12) % 12;
 	while (std::any_of(std::begin(keys), std::end(keys), [&](const Key* other) { return other != &key && other->code == key.code; }));
 	key.down = true;  // it must be up before it counts as pressed
@@ -642,6 +848,25 @@ void ChangeKey(Key& key, const wchar_t* section, int direction) {
 constexpr const wchar_t* COLUMN_WORDS[] = { L"life", L"mana", L"rejuvenation", L"any" };  // as in the settings file
 
 constexpr std::array<const wchar_t*, target_finder::HIDDEN_LOOT> HIDDEN_WORDS = { L"Nothing", L"Junk", L"+ Plain", L"+ Magic" };
+
+// Moves to the next letter or F key without another use here or in the game. "Off" comes between F12 and A.
+void ChangeShortcut(Key& key, const wchar_t* name, int direction) {
+	std::vector<int> codes { 0 };
+	for (int code = 'A'; code <= 'Z'; ++code) codes.push_back(code);
+	for (int code = VK_F1; code <= VK_F12; ++code) codes.push_back(code);
+	const Key* keys[] = { &g_revealKey, &g_targetKey, &g_hintKey, &g_menuKey, &g_portalKey, &g_rejuvenationKey };
+	const auto isFree = [&](int code) {
+		return code == 0
+			|| (!target_finder::IsGameKey(g_skillGame, code) && std::none_of(std::begin(keys), std::end(keys), [&](const Key* other) { return other != &key && other->code == code; }));
+	};
+	const int count = static_cast<int>(codes.size());
+	int       index = static_cast<int>(std::find(codes.begin(), codes.end(), key.code) - codes.begin()) % count;
+	do index = (index + direction + count) % count;
+	while (!isFree(codes[index]));
+	key.code = codes[index];
+	key.down = true;  // it must be up before it counts as pressed
+	Save(L"shortcuts", name, KeyName(key));
+}
 
 void BuildMenu() {
 	using target_finder::MenuRow;
@@ -663,6 +888,9 @@ void BuildMenu() {
 	const auto note   = [](const wchar_t* label) { return MenuRow { MenuRow::Note, label, {}, {}, {}, {} }; };
 	const auto key    = [](const wchar_t* label, Key& key, const wchar_t* section) {
 		return MenuRow { MenuRow::Value, label, [&key, section](int direction) { ChangeKey(key, section, direction); }, {}, [&key] { return KeyName(key); }, {} };
+	};
+	const auto shortcut = [](const wchar_t* label, Key& key, const wchar_t* name) {
+		return MenuRow { MenuRow::Value, label, [&key, name](int direction) { ChangeShortcut(key, name, direction); }, {}, [&key] { return KeyName(key); }, {} };
 	};
 	const auto choice = [](const wchar_t* label, int& setting, const std::array<const wchar_t*, target_finder::HIDDEN_LOOT>& words, const wchar_t* section, const wchar_t* name) {
 		const int  count  = static_cast<int>(words.size());
@@ -700,6 +928,13 @@ void BuildMenu() {
 		potionRows.push_back({ MenuRow::Value, L"Belt column " + std::to_wstring(i + 1), change, {}, value, organizes });
 	}
 
+	constexpr static std::array<const wchar_t*, target_finder::STAMINA_CHOICES> STAMINA_WORDS = { L"Like the game", L"2 times", L"3 times", L"5 times", L"No limit" };
+	const auto changeStamina = [](int direction) {
+		g_stamina.choice = (g_stamina.choice + direction + target_finder::STAMINA_CHOICES) % target_finder::STAMINA_CHOICES;
+		Save(L"stamina", L"longer", target_finder::StaminaSaver::TIMES[g_stamina.choice]);
+	};
+	potionRows.push_back({ MenuRow::Value, L"Stamina lasts longer", changeStamina, {}, []() -> Text { return STAMINA_WORDS[g_stamina.choice]; }, [] { return g_canSaveStamina; } });
+
 	g_menu.tabs = {
 		{ L"Map", target_finder::ICON_TAB_MAP,
 			{
@@ -718,6 +953,10 @@ void BuildMenu() {
 				button(L"Organize the backpack now", [] {
 					if (auto* player = g_game.getPlayer(); player && player->inventory) SortBackpack(player);
 				}),
+				toggle(L"Larger Horadric Cube", [] { return g_cubeWanted; }, ToggleCube),
+				note(L"10 x 7 squares, after you open Diablo again"),
+				note(L"It uses only what is in the gold squares"),
+				note(L"Turn it off before you remove this mod"),
 			} },
 		{ L"Loot", target_finder::ICON_TAB_LOOT,
 			{
@@ -756,6 +995,9 @@ void BuildMenu() {
 			} },
 		{ L"Keys", target_finder::ICON_TAB_KEYS,
 			{
+				option(L"Skill keys work like mouse buttons", g_quickCast.enabled, L"shortcuts", L"quick_cast"),
+				shortcut(L"Open a town portal", g_portalKey, L"portal"),
+				shortcut(L"Drink rejuvenation from the backpack", g_rejuvenationKey, L"rejuvenation"),
 				key(L"This menu", g_menuKey, L"menu"),
 				key(L"Reveal the area", g_revealKey, L"reveal"),
 				note(L"with Ctrl: potions and gold on or off"),
@@ -767,6 +1009,27 @@ void BuildMenu() {
 				note(L"with Ctrl: Christmas theme on or off"),
 			} },
 	};
+}
+
+// The game changes the stamina of a running player here. Only the player runs like this, not the monsters.
+auto __stdcall OnStamina(d2::Unit* player, int stat, int change, int layer) -> int {
+	if (*g_game.mode <= d2::LAST_OFFLINE_MODE) change = g_stamina.Reduce(change);
+	if (change == 0) return 0;
+	return reinterpret_cast<int(__stdcall*)(d2::Unit*, int, int, int)>(g_base + d2::STAMINA_CALL_TARGET)(player, stat, change, layer);
+}
+
+void __fastcall OnInventoryTable(void* pool) {
+	reinterpret_cast<void(__fastcall*)(void*)>(g_base + d2::INVENTORY_TABLE_CALL_TARGET)(pool);
+	g_cubeOn = target_finder::EnlargeCube(*reinterpret_cast<d2::InventoryRow**>(g_base + d2::INVENTORY_ROWS), *reinterpret_cast<const int*>(g_base + d2::INVENTORY_ROW_COUNT));
+	Log(g_cubeOn ? "cube: 10 x 7 squares" : "cube: another mod changed its size, so it stays the same");
+}
+
+// Draws the last part of the panel of the cube, and the new squares over the panel. The game draws the items later.
+void __stdcall OnCubePanel(d2::PictureRequest* request, int x, int y, int color, int mode, const uint8_t* colors) {
+	const auto draw = reinterpret_cast<void(__stdcall*)(d2::PictureRequest*, int, int, int, int, const uint8_t*)>(g_base + d2::CUBE_PANEL_CALL_TARGET);
+	draw(request, x, y, color, mode, colors);
+	if (!g_cubeOn) return;
+	g_cubePanel.Paint(*reinterpret_cast<const d2::GridLayout*>(g_base + d2::CUBE_LAYOUT), [&](d2::PictureRequest& part, int left, int bottom) { draw(&part, left, bottom, color, mode, colors); });
 }
 
 // Gives the menu the messages that are for it. Returns true when the game must not see the message.
@@ -793,6 +1056,17 @@ auto TakeForMenu(const MSG& message) -> bool {
 }
 
 // Game.exe calls this instead of PeekMessageA.
+// The key or mouse button that the message says is down, or the one before.
+auto CodeOf(const MSG& message, int before) -> int {
+	switch (message.message) {
+	case WM_KEYDOWN:
+	case WM_SYSKEYDOWN: return static_cast<int>(message.wParam);
+	case WM_MBUTTONDOWN: return VK_MBUTTON;
+	case WM_XBUTTONDOWN: return HIWORD(message.wParam) == XBUTTON1 ? VK_XBUTTON1 : VK_XBUTTON2;
+	default: return before;
+	}
+}
+
 auto WINAPI OnPeekMessage(MSG* message, HWND window, UINT first, UINT last, UINT remove) -> BOOL {
 	static bool busy = false;
 	if (reinterpret_cast<uintptr_t>(__builtin_return_address(0)) == g_base + d2::MAIN_LOOP_RETURN && !busy) {
@@ -801,8 +1075,10 @@ auto WINAPI OnPeekMessage(MSG* message, HWND window, UINT first, UINT last, UINT
 		DropClicks();
 		// The main loop only looks at the message here, and takes it later.
 		MSG next;
-		while (g_peekMessage(&next, window, first, last, PM_NOREMOVE) && TakeForMenu(next))
-			if (!g_peekMessage(&next, next.hwnd, next.message, next.message, PM_REMOVE)) break;
+		while (g_peekMessage(&next, window, first, last, PM_NOREMOVE)) {
+			g_lastCode = CodeOf(next, g_lastCode);
+			if (!TakeForMenu(next) || !g_peekMessage(&next, next.hwnd, next.message, next.message, PM_REMOVE)) break;
+		}
 		busy = false;
 	}
 	return g_peekMessage(message, window, first, last, remove);
@@ -815,6 +1091,17 @@ auto ReadKey(const wchar_t* path, const wchar_t* section, int fallback) -> int {
 	return swscanf(key, L"F%d", &number) == 1 && number >= 1 && number <= 12 ? VK_F1 + number - 1 : fallback;
 }
 
+// A letter, a key from F1 to F12, or Off.
+auto ReadShortcut(const wchar_t* path, const wchar_t* name, int fallback) -> int {
+	wchar_t key[16];
+	GetPrivateProfileStringW(L"shortcuts", name, L"", key, 16, path);
+	int number = 0;
+	if (swscanf(key, L"F%d", &number) == 1 && number >= 1 && number <= 12) return VK_F1 + number - 1;
+	if (_wcsicmp(key, L"off") == 0) return 0;
+	const auto letter = towupper(key[0]);
+	return key[0] != 0 && key[1] == 0 && letter >= 'A' && letter <= 'Z' ? letter : fallback;
+}
+
 void ReadSettings() {
 	const auto  file = SettingsPath();
 	const auto* path = file.c_str();
@@ -822,6 +1109,9 @@ void ReadSettings() {
 	g_targetKey.code = ReadKey(path, L"target", VK_F9);
 	g_hintKey.code   = ReadKey(path, L"hints", VK_F10);
 	g_menuKey.code   = ReadKey(path, L"menu", VK_F12);
+	g_portalKey.code       = ReadShortcut(path, L"portal", 'X');
+	g_rejuvenationKey.code = ReadShortcut(path, L"rejuvenation", 'F');
+	g_quickCast.enabled    = GetPrivateProfileIntW(L"shortcuts", L"quick_cast", 1, path) != 0;
 	g_places.enabled = GetPrivateProfileIntW(L"target", L"icons", 1, path) != 0;
 	g_marks          = GetPrivateProfileIntW(L"target", L"mark", 1, path) != 0;
 	g_auto           = GetPrivateProfileIntW(L"reveal", L"automatic", 0, path) != 0;
@@ -837,6 +1127,14 @@ void ReadSettings() {
 	g_loot.notify   = loot(L"notify", g_loot.notify, 1) != 0;
 	g_loot.marks    = loot(L"marks", g_loot.marks, 1) != 0;
 	g_loot.rune     = loot(L"rune", g_loot.rune, 33);
+
+	const int longer = GetPrivateProfileIntW(L"stamina", L"longer", target_finder::StaminaSaver::TIMES[g_stamina.choice], path);
+	for (int i = 0; i < target_finder::STAMINA_CHOICES; ++i)
+		if (target_finder::StaminaSaver::TIMES[i] == longer) g_stamina.choice = i;
+	g_cubeWanted = GetPrivateProfileIntW(L"cube", L"large", 0, CubePath().c_str()) != 0;
+	wchar_t names[1024];
+	GetPrivateProfileStringW(L"cube", L"characters", L"", names, std::size(names), CubePath().c_str());
+	g_cubeNames = names;
 
 	const auto isShown  = [&](const wchar_t* name) { return GetPrivateProfileIntW(L"interface", name, 1, path) != 0; };
 	g_status.numbers    = isShown(L"numbers");
@@ -875,22 +1173,6 @@ void ReadSettings() {
 	potions.fullPercent                         = read(L"full", potions.fullPercent);
 }
 
-template <typename T>
-auto Patch(uint32_t offset, T value) -> bool {
-	auto* place = reinterpret_cast<void*>(g_base + offset);
-	DWORD old   = 0;
-	if (!VirtualProtect(place, sizeof(value), PAGE_EXECUTE_READWRITE, &old)) return false;
-	memcpy(place, &value, sizeof(value));
-	VirtualProtect(place, sizeof(value), old, &old);
-	FlushInstructionCache(GetCurrentProcess(), place, sizeof(value));
-	return true;
-}
-
-// Sends a call of the game to another function. The instruction holds the distance to its target.
-auto PatchCall(uint32_t offset, void (*target)()) -> bool {
-	return Patch(offset + 1, static_cast<uint32_t>(reinterpret_cast<uintptr_t>(target) - (g_base + offset + 5)));
-}
-
 auto IsSupportedGame(const uint8_t* base) -> bool {
 	const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
 	const auto* nt  = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
@@ -902,6 +1184,13 @@ auto IsSupportedGame(const uint8_t* base) -> bool {
 		}
 	}
 	return true;
+}
+
+// The game loads its tables before anybody can play, so this cannot wait like FinishChanges.
+void ChangeCube() {
+	g_canEnlargeCube = std::all_of(std::begin(d2::CUBE_CHECKS), std::end(d2::CUBE_CHECKS), IsUnchanged);
+	if (!g_canEnlargeCube) Log("cube: another mod changed the game there");
+	else if (g_cubeWanted) g_canEnlargeCube = PatchCall(d2::INVENTORY_TABLE_CALL, reinterpret_cast<void (*)()>(OnInventoryTable));
 }
 
 void Start(HMODULE self) {
@@ -930,11 +1219,15 @@ void Start(HMODULE self) {
 	g_tileGame    = d2::LoadTileApi(g_base);
 	g_statusGame  = d2::LoadStatusApi(g_base);
 	g_lootGame    = d2::LoadLootApi(g_base);
+	g_skillGame   = d2::LoadSkillApi(g_base);
 	g_findLabelPlace = g_base + d2::GROUND_LABEL_CALL_TARGET;
+	ChangeCube();
 	for (const auto call : d2::WALL_DRAW_CALLS)
 		if (!PatchCall(call, OnDrawWall)) return Log("off: could not change the game in memory");
 	for (const auto call : d2::FADED_WALL_DRAW_CALLS)
 		if (!PatchCall(call, OnDrawFadedWall)) return Log("off: could not change the game in memory");
+	for (const auto jump : d2::SKILL_KEY_JUMPS)
+		if (!PatchCall(jump, reinterpret_cast<void (*)()>(OnSkillKey))) return Log("off: could not change the game in memory");
 	if (!PatchCall(d2::USE_FROM_BELT_CALL, OnUseFromBelt) || !PatchCall(d2::USE_FROM_BACKPACK_CALL, reinterpret_cast<void (*)()>(OnUseFromBackpack))
 		|| !PatchCall(d2::TILE_LOADED_CALL, reinterpret_cast<void (*)()>(OnTileLoaded)) || !PatchCall(d2::TILE_ICON_CALL, reinterpret_cast<void (*)()>(OnTileIcon))
 		|| !PatchCall(d2::PART_DRAW_CALL, OnDrawPart) || !PatchCall(d2::WORLD_PART_DRAW_CALLS[0], OnDrawWorldPart) || !PatchCall(d2::WORLD_PART_DRAW_CALLS[1], OnDrawWorldPart)

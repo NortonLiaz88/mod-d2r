@@ -25,6 +25,32 @@ struct MenuTab {
 	std::vector<MenuRow> rows;
 };
 
+// Cuts the area into boxes that go around the holes. The right and the bottom of each box are the first pixels outside of it.
+inline auto BoxesAround(const RECT& area, const std::vector<RECT>& holes) -> std::vector<RECT> {
+	std::vector<LONG> edges { area.top, area.bottom };
+	for (const auto& hole : holes)
+		for (const LONG y : { hole.top, hole.bottom })
+			if (y > area.top && y < area.bottom) edges.push_back(y);
+	std::sort(edges.begin(), edges.end());
+	edges.erase(std::unique(edges.begin(), edges.end()), edges.end());
+
+	std::vector<RECT> boxes;
+	for (size_t i = 1; i < edges.size(); ++i) {
+		const LONG        top = edges[i - 1], bottom = edges[i];
+		std::vector<RECT> row;
+		for (const auto& hole : holes)
+			if (hole.top < bottom && hole.bottom > top) row.push_back(hole);
+		std::sort(row.begin(), row.end(), [](const RECT& a, const RECT& b) { return a.left < b.left; });
+		LONG x = area.left;
+		for (const auto& hole : row) {
+			if (hole.left > x) boxes.push_back({ x, top, std::min(hole.left, area.right), bottom });
+			x = std::max(x, hole.right);
+		}
+		if (x < area.right) boxes.push_back({ x, top, area.right, bottom });
+	}
+	return boxes;
+}
+
 class Menu {
 public:
 	std::vector<MenuTab> tabs;
@@ -93,14 +119,31 @@ public:
 			if (const int index = Contains(draw, mouse) ? RowAt(mouse.y - place.y) : -1; index >= 0) m_row = index;
 		}
 		const int  left = place.x, top = place.y, right = left + WIDTH - 1, bottom = top + Height() - 1;
-		const auto text = [&](const std::wstring& words, int x, int y, int color) { draw.text(words.c_str(), x, y, color, 0); };
+
+		// D2GL puts boxes and texts over all lines, whatever the order of the calls. So the dark boxes behind the menu leave
+		// holes for what lines paint, and everything waits here until the holes are known.
+		struct Stroke {
+			int x1, y1, x2, y2, color;
+		};
+		struct Label {
+			std::wstring words;
+			int          x, y, color;
+		};
+		std::vector<Stroke> strokes;
+		std::vector<Label>  labels;
+		std::vector<RECT>   holes;
+		const auto line = [&](int x1, int y1, int x2, int y2, int color) { strokes.push_back({ x1, y1, x2, y2, color }); };
+		const auto hole = [&](int x1, int y1, int x2, int y2) {  // with one more pixel on each side
+			holes.push_back({ x1 - 1, y1 - 1, x2 + 2, y2 + 2 });
+			Fill(line, x1 - 1, y1 - 1, x2 + 1, y2 + 1, OUTLINE);
+		};
+		const auto text = [&](const std::wstring& words, int x, int y, int color) { labels.push_back({ words, x, y, color }); };
 		const auto centered = [&](const std::wstring& words, int from, int to, int y, int color) { text(words, (from + to - draw.textWidth(words.c_str())) / 2, y, color); };
 		const auto isOver = [&](int x1, int y1, int x2, int y2) { return mouse.x >= x1 && mouse.x < x2 && mouse.y >= y1 && mouse.y < y2; };
 
 		const int font = draw.setFont(MENU_FONT);
-		for (int i = 0; i < 2; ++i) box(left, top, right, bottom, 0, 1);  // each time hides half of what is behind
-		Frame(draw, left, top, right, bottom, GOLD);
-		Frame(draw, left + 2, top + 2, right - 2, bottom - 2, OUTLINE);
+		Frame(line, left, top, right, bottom, GOLD);
+		Frame(line, left + 2, top + 2, right - 2, bottom - 2, OUTLINE);
 
 		centered(L"Target Finder", left, right, top + 18, TEXT_GOLD);
 		centered(L"X", right - TITLE, right, top + 18, isOver(right - TITLE, top, right, top + TITLE) ? TEXT_WHITE : TEXT_GOLD);
@@ -111,12 +154,17 @@ public:
 			const bool over = isOver(x1, tabsTop, x2, tabsBottom);
 			centered(tabs[i].title, x1, x2, tabsBottom - 6, i == m_tab ? TEXT_GOLD : over ? TEXT_WHITE : TEXT_GRAY);
 			const int color = i == m_tab ? GOLD : over ? BORDER : GRAY, shade = i == m_tab ? 78 : over ? 217 : 200;
-			if (tabs[i].icon) DrawIcon(draw, { tabs[i].icon, TAB_ICON, color, shade }, (x1 + x2 - TAB_ICON) / 2, tabsTop);
+			if (tabs[i].icon) {
+				const int x = (x1 + x2 - TAB_ICON) / 2;
+				hole(x, tabsTop, x + TAB_ICON - 1, tabsTop + TAB_ICON - 1);
+				TraceIcon({ tabs[i].icon, TAB_ICON, color, shade }, x, tabsTop, line);
+			}
 			if (i == m_tab) {
-				for (int line = 0; line < 2; ++line) draw.line(x1 + 8, tabsBottom - 2 + line, x2 - 8, tabsBottom - 2 + line, GOLD, 0xFF);
+				hole(x1 + 8, tabsBottom - 2, x2 - 8, tabsBottom - 1);
+				Fill(line, x1 + 8, tabsBottom - 2, x2 - 8, tabsBottom - 1, GOLD);
 			}
 		}
-		draw.line(left + 8, tabsBottom, right - 8, tabsBottom, OUTLINE, 0xFF);
+		line(left + 8, tabsBottom, right - 8, tabsBottom, OUTLINE);
 
 		for (int i = 0; i < static_cast<int>(Rows().size()); ++i) {
 			const auto& row      = Rows()[i];
@@ -124,12 +172,16 @@ public:
 			const bool  active   = !row.isActive || row.isActive();
 			const bool  selected = i == m_row && row.kind != MenuRow::Note;
 			const int   color    = row.kind == MenuRow::Note || !active ? TEXT_GRAY : selected ? TEXT_GOLD : TEXT_WHITE;
-			if (selected) Fill(draw, left + 7, rowTop + 4, left + 9, rowTop + ROW - 4, GOLD);
+			if (selected) {
+				hole(left + 7, rowTop + 4, left + 9, rowTop + ROW - 4);
+				Fill(line, left + 7, rowTop + 4, left + 9, rowTop + ROW - 4, GOLD);
+			}
 			switch (row.kind) {
 			case MenuRow::Switch: {
 				const int x = left + LABEL_LEFT, y = rowTop + 4;
-				Frame(draw, x, y, x + 12, y + 12, selected ? GOLD : BORDER);
-				if (row.isOn()) Fill(draw, x + 3, y + 3, x + 9, y + 9, active ? GREEN : BORDER);
+				hole(x, y, x + 12, y + 12);
+				Frame(line, x, y, x + 12, y + 12, selected ? GOLD : BORDER);
+				if (row.isOn()) Fill(line, x + 3, y + 3, x + 9, y + 9, active ? GREEN : BORDER);
 				text(row.label, x + 20, baseline, color);
 				break;
 			}
@@ -137,23 +189,31 @@ public:
 				text(row.label, left + LABEL_LEFT + 20, baseline, color);
 				const int x1 = left + VALUE_LEFT, x2 = left + VALUE_RIGHT;
 				for (const auto& [x, plus] : { std::pair { x1, false }, std::pair { x2 - BUTTON, true } }) {
-					const int line = isOver(x, rowTop, x + BUTTON, rowTop + ROW) ? GOLD : BORDER, middle = x + BUTTON / 2, y = rowTop + ROW / 2;
-					Frame(draw, x, y - 7, x + BUTTON - 1, y + 7, line);
-					draw.line(middle - 3, y, middle + 3, y, line, 0xFF);
-					if (plus) draw.line(middle, y - 3, middle, y + 3, line, 0xFF);
+					const int border = isOver(x, rowTop, x + BUTTON, rowTop + ROW) ? GOLD : BORDER, middle = x + BUTTON / 2, y = rowTop + ROW / 2;
+					hole(x, y - 7, x + BUTTON - 1, y + 7);
+					Frame(line, x, y - 7, x + BUTTON - 1, y + 7, border);
+					line(middle - 3, y, middle + 3, y, border);
+					if (plus) line(middle, y - 3, middle, y + 3, border);
 				}
 				centered(row.value(), x1 + BUTTON, x2 - BUTTON, baseline, color);
 				break;
 			}
 			case MenuRow::Button: {
 				const int width = draw.textWidth(row.label.c_str()) + 20, x = left + LABEL_LEFT;
-				Frame(draw, x, rowTop + 1, x + width, rowTop + ROW - 2, selected ? GOLD : BORDER);
+				hole(x, rowTop + 1, x + width, rowTop + ROW - 2);
+				Frame(line, x, rowTop + 1, x + width, rowTop + ROW - 2, selected ? GOLD : BORDER);
 				text(row.label, x + 10, baseline, color);
 				break;
 			}
 			case MenuRow::Note: text(row.value ? row.value() : row.label, left + LABEL_LEFT + 20, baseline, color); break;
 			}
 		}
+
+		const RECT inside { left + 1, top + 1, right, bottom };
+		for (int i = 0; i < 2; ++i)  // each time hides half of what is behind
+			for (const auto& part : BoxesAround(inside, holes)) box(part.left, part.top, part.right, part.bottom, 0, 1);
+		for (const auto& stroke : strokes) draw.line(stroke.x1, stroke.y1, stroke.x2, stroke.y2, stroke.color, 0xFF);
+		for (const auto& label : labels) draw.text(label.words.c_str(), label.x, label.y, label.color, 0);
 		draw.setFont(font);
 	}
 
@@ -203,15 +263,17 @@ private:
 		}
 	}
 
-	static void Frame(const d2::DrawApi& draw, int left, int top, int right, int bottom, int color) {
-		draw.line(left, top, right, top, color, 0xFF);
-		draw.line(left, bottom, right, bottom, color, 0xFF);
-		draw.line(left, top, left, bottom, color, 0xFF);
-		draw.line(right, top, right, bottom, color, 0xFF);
+	template <typename Line>
+	static void Frame(Line line, int left, int top, int right, int bottom, int color) {
+		line(left, top, right, top, color);
+		line(left, bottom, right, bottom, color);
+		line(left, top, left, bottom, color);
+		line(right, top, right, bottom, color);
 	}
 
-	static void Fill(const d2::DrawApi& draw, int left, int top, int right, int bottom, int color) {
-		for (int y = top; y <= bottom; ++y) draw.line(left, y, right, y, color, 0xFF);
+	template <typename Line>
+	static void Fill(Line line, int left, int top, int right, int bottom, int color) {
+		for (int y = top; y <= bottom; ++y) line(left, y, right, y, color);
 	}
 };
 

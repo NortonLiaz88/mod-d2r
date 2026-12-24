@@ -2,6 +2,7 @@
 #include "../src/menu.h"
 
 #include <cstdio>
+#include <cstring>
 
 using namespace d2;
 using namespace target_finder;
@@ -14,6 +15,9 @@ struct Label {
 	std::wstring text;
 	int          x, y, color;
 };
+static uint8_t            g_screen[1080][1920];  // 1 is a box, 2 a bright line and 3 a dark one
+static bool               g_afterLines = false;
+static int                g_boxes = 0;
 static int                g_width = 640, g_height = 480, g_lines = 0;
 static std::vector<Label> g_labels;
 
@@ -23,11 +27,20 @@ static void __fastcall DrawLabel(const wchar_t* text, int x, int y, int color, i
 }
 static auto __fastcall SetFont(int) -> int { return 1; }
 static auto __fastcall TextWidth(const wchar_t* text) -> int { return 7 * static_cast<int>(wcslen(text)); }
-static void __stdcall DrawLine(int x1, int y1, int x2, int y2, int, int) {
+static void __stdcall DrawLine(int x1, int y1, int x2, int y2, int color, int) {
+	for (int y = y1; y <= y2; ++y) memset(&g_screen[y][x1], color == OUTLINE ? 3 : 2, x2 - x1 + 1);
 	CHECK(x1 <= x2 && y1 <= y2 && x1 >= 0 && y1 >= 0 && x2 < g_width && y2 < g_height - 47);
 	++g_lines;
 }
-static void __stdcall DrawBox(int x1, int y1, int x2, int y2, int, int) { CHECK(x1 >= 0 && y1 >= 0 && x1 < x2 && y1 < y2 && x2 < g_width && y2 < g_height - 47); }
+static void __stdcall DrawBox(int x1, int y1, int x2, int y2, int, int) {
+	CHECK(x1 >= 0 && y1 >= 0 && x1 < x2 && y1 < y2 && x2 < g_width && y2 < g_height - 47);
+	++g_boxes;
+	for (int y = y1; y < y2; ++y)
+		for (int x = x1; x < x2; ++x) {
+			CHECK(!g_afterLines || g_screen[y][x] != 2);  // like D2GL, which draws the boxes last
+			g_screen[y][x] = 1;
+		}
+}
 
 static auto MakeDraw() -> DrawApi {
 	DrawApi draw {};
@@ -73,6 +86,17 @@ int main() {
 		g_menu.Toggle();
 		CHECK(g_menu.IsOpen() && g_menu.Contains(DRAW, { width / 2, height / 2 - 24 }) && !g_menu.Contains(DRAW, { 5, 5 }) && !g_menu.Contains(DRAW, { width / 2, height - 20 }));
 		ClickOn(L"One");
+
+		// No box covers a bright line, and nothing in the menu is left without a box or a line.
+		memset(g_screen, 0, sizeof(g_screen));
+		g_boxes = 0;
+		const auto corner = Find(L"One");
+		CHECK(g_boxes > 0 && g_boxes < 400);
+		g_afterLines = true;
+		Find(L"One");
+		g_afterLines = false;
+		for (int y = corner.y - 55; y < corner.y + 100; ++y)
+			for (int x = corner.x; x < corner.x + 300; ++x) CHECK(g_screen[y][x] != 0);
 
 		// The mouse.
 		CHECK(Find(L"Amount").color == 5);  // gray, because the first one is off
