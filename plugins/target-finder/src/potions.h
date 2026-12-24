@@ -1,6 +1,6 @@
 #pragma once
 // Counts the potions, moves them from the backpack to the belt, and says when one is not needed.
-// Also picks up potions and gold from the ground.
+// Also picks up potions and gold from the ground, and drops a weak potion to make room for a stronger one.
 #include "game.h"
 
 #include <algorithm>
@@ -39,13 +39,14 @@ struct PotionSettings {
 	bool enabled              = true;
 	int  wanted[POTION_TYPES] = { 10, 10, 4 };  // in the belt and the backpack together; 0 picks up none
 	bool gold                 = true;           // picks up gold
+	bool replace              = true;           // drops a weaker potion for a stronger one when it has the wanted number
 	int  fullPercent          = 95;             // from here on, a potion is not needed; 0 never stops one
 	// The type for each column of the belt. A column without one takes any type.
 	std::optional<PotionType> columns[d2::BELT_COLUMNS] = { Life, Life, Mana, Mana };
 };
 
 struct PotionAction {
-	enum Kind { None, MoveToBelt, PickUp, Hold, Place, GaveUp } kind = None;
+	enum Kind { None, MoveToBelt, PickUp, Hold, Place, Drop, GaveUp } kind = None;
 	uint32_t id                                         = 0;
 	uint32_t code                                       = 0;
 };
@@ -63,6 +64,9 @@ public:
 
 	auto Count(PotionType type) const -> int { return m_counts[type]; }
 
+	// The row in monstats.txt of the monster that delays a replacement, or -1.
+	auto MonsterNearby() const -> int { return m_monster; }
+
 	void Forget() {  // the game ended
 		*this = PotionOrganizer { settings };
 	}
@@ -76,7 +80,10 @@ public:
 		if (!player || !player->inventory) return {};
 		auto* inventory = player->inventory;
 		Read(game, inventory);
-		if (auto* held = game.getCursorItem(inventory); held && held->id == m_heldId) return PlaceHeld(game, inventory, held, now);
+		if (auto* held = game.getCursorItem(inventory); held && held->id == m_heldId) {
+			if (held->id == m_dropId && room && m_placeTries < DROP_TRIES && CanReplace(game, player, room)) return DropHeld(game, held, now);
+			return PlaceHeld(game, inventory, held, now);
+		}
 		if (m_placeTries > 0) m_heldId = m_placeTries = 0;  // it arrived
 		if (!settings.enabled || !CanAct(game, player)) return {};
 
@@ -97,11 +104,16 @@ public:
 				return done;
 			}
 		}
+		if (m_replacement != 0 && now - m_replaceStart > REPLACE_WAIT) m_replacement = 0;
+		m_dropId  = 0;
+		m_monster = -1;
 		PotionAction action;
-		if (!mousePressed) action = TakeFromWrongColumn(game, inventory, now);
+		if (m_replacement != 0 && !IsTown(level)) action = PickUp(game, player, ground.potions, now);
+		if (action.kind == PotionAction::None && !mousePressed) action = TakeFromWrongColumn(game, inventory, now);
 		if (action.kind == PotionAction::None) action = MoveToBelt(game, inventory, mousePressed, now);
 		if (action.kind == PotionAction::None && !IsTown(level)) action = PickUp(game, player, ground.potions, now);
 		if (action.kind == PotionAction::None && !IsTown(level) && settings.gold) action = PickUpGold(game, player, ground.gold, now);
+		if (action.kind == PotionAction::None && !IsTown(level) && settings.replace && !mousePressed) action = Replace(game, player, room, ground.potions, now);
 		if (action.kind != PotionAction::None) {
 			m_pending      = action;
 			m_pendingStart = now;
@@ -131,6 +143,10 @@ private:
 	static constexpr int      PLACE_TRIES  = 5;
 	static constexpr uint32_t IGNORE_TIME  = 60000;  // for a potion that the game did not move
 
+	static constexpr int      DROP_TRIES   = 2;
+	static constexpr uint32_t REPLACE_WAIT = 5000;   // from the choice of a weak potion until the strong one is picked up
+	static constexpr int      SAFE_DISTANCE = 20;    // to a monster, in subtiles
+
 	struct Potion {
 		d2::Unit*  unit;
 		PotionKind kind;
@@ -152,6 +168,10 @@ private:
 	uint32_t                     m_heldId       = 0;  // the potion that the organizer takes to the cursor
 	int                          m_placeTries   = 0;
 	uint32_t                     m_placeStart   = 0;
+	uint32_t                     m_dropId       = 0;  // the weak potion that goes from the cursor to the ground
+	uint32_t                     m_replacement  = 0;  // the strong one on the ground
+	uint32_t                     m_replaceStart = 0;
+	int                          m_monster      = -1;
 
 	// Finds and counts the potions.
 	void Read(const d2::ItemApi& game, d2::Inventory* inventory) {
@@ -304,11 +324,64 @@ private:
 		return {};
 	}
 
+	auto FindMonster(const d2::ItemApi& game, d2::Unit* player, d2::Room1* room) const -> int {
+		for (uint32_t i = 0; i < room->neighborCount; ++i) {
+			auto* nearby = room->neighbors[i];
+			for (auto* unit = nearby ? nearby->firstUnit : nullptr; unit; unit = unit->nextInRoom) {
+				if (unit->type != d2::UNIT_MONSTER || unit->mode == d2::MONSTER_DYING || unit->mode == d2::MONSTER_DEAD) continue;
+				if (game.getDistance(player, unit) <= SAFE_DISTANCE && game.getAlignment(unit) != d2::ALIGNMENT_GOOD) return static_cast<int>(unit->row);
+			}
+		}
+		return -1;
+	}
+
+	// True while the strong potion is still there.
+	auto CanReplace(const d2::ItemApi& game, d2::Unit* player, d2::Room1* room) const -> bool {
+		const auto potions = FindOnGround(game, room).potions;
+		return std::any_of(potions.begin(), potions.end(), [&](const Potion& potion) { return potion.unit->id == m_replacement && IsInReach(game, player, potion.unit); });
+	}
+
+	auto DropHeld(const d2::ItemApi& game, d2::Unit* held, uint32_t now) -> PotionAction {
+		if (m_placeTries > 0 && now - m_placeStart < PLACE_WAIT) return {};
+		m_pending = {};
+		++m_placeTries;
+		m_placeStart = now;
+		if (m_placeTries == DROP_TRIES) m_ignoredUntil[m_replacement] = now + IGNORE_TIME;  // does not start again if this fails too
+		game.sendId(d2::COMMAND_DROP, held->id);
+		return { PotionAction::Drop, held->id, game.getCode(held) };
+	}
+
+	// With the wanted number of potions, takes the weakest one to the cursor when a stronger one is in reach.
+	// The weak one goes first, because the belt and the backpack can be full.
+	auto Replace(const d2::ItemApi& game, d2::Unit* player, d2::Room1* room, std::vector<Potion> ground, uint32_t now) -> PotionAction {
+		std::stable_sort(ground.begin(), ground.end(), [](const Potion& a, const Potion& b) { return a.kind.tier > b.kind.tier; });
+		for (const auto& strong : ground) {
+			const auto type = strong.kind.type;
+			if (settings.wanted[type] <= 0 || m_counts[type] < settings.wanted[type]) continue;
+			if (m_owned.contains(strong.unit->id) || IsIgnored(strong.unit->id, now) || !IsInReach(game, player, strong.unit)) continue;
+			const Potion* weak = nullptr;
+			for (const auto* list : { &m_backpack, &m_belt })
+				for (const auto& potion : *list) {
+					if (potion.kind.type != type || potion.kind.tier >= strong.kind.tier || IsIgnored(potion.unit->id, now) || game.isBusy(potion.unit)) continue;
+					if (!weak || potion.kind.tier < weak->kind.tier) weak = &potion;
+				}
+			if (!weak) continue;
+			m_monster = FindMonster(game, player, room);
+			if (m_monster >= 0) return {};
+			m_dropId       = weak->unit->id;
+			m_replacement  = strong.unit->id;
+			m_replaceStart = now;
+			game.sendId(weak->slot >= 0 ? d2::COMMAND_HOLD_FROM_BELT : d2::COMMAND_HOLD_FROM_BACKPACK, m_dropId);
+			return { PotionAction::Hold, m_dropId, game.getCode(weak->unit) };
+		}
+		return {};
+	}
+
 	// Takes the best potion that the character can reach without walking.
-	auto PickUp(const d2::ItemApi& game, d2::Unit* player, const std::vector<Potion>& ground, uint32_t now) const -> PotionAction {
+	auto PickUp(const d2::ItemApi& game, d2::Unit* player, const std::vector<Potion>& ground, uint32_t now) -> PotionAction {
 		const Potion* best = nullptr;
 		for (const auto& potion : ground) {
-			if (m_counts[potion.kind.type] >= settings.wanted[potion.kind.type]) continue;
+			if (potion.unit->id != m_replacement && m_counts[potion.kind.type] >= settings.wanted[potion.kind.type]) continue;
 			if (best && best->kind.tier >= potion.kind.tier) continue;
 			if (m_owned.contains(potion.unit->id) || IsIgnored(potion.unit->id, now)) continue;
 			if (!IsInReach(game, player, potion.unit)) continue;
@@ -317,6 +390,7 @@ private:
 		}
 		if (!best) return {};
 		game.sendUnit(d2::COMMAND_PICK_UP, d2::UNIT_ITEM, best->unit->id, 0);
+		if (best->unit->id == m_replacement) m_replacement = 0;
 		return { PotionAction::PickUp, best->unit->id, game.getCode(best->unit) };
 	}
 };

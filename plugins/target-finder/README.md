@@ -8,8 +8,8 @@ It organizes your potions: it fills the belt, picks up the ones you need, and do
 It also picks up gold, organizes the backpack, and says which items to wear, put in the cube, keep or sell.
 
 Revealing the map, the arrow, the routes to other areas, the way on foot, the potions, the gold and the backpack
-work in the running game. The marked points and the item hints pass their tests with a fake game, but have not been
-tested in a running game yet.
+work in the running game. The marked points, the item hints and the replacement of weak potions pass their
+tests with a fake game, but have not been tested in a running game yet.
 
 ## Install
 
@@ -47,12 +47,15 @@ open during the game, so Canyon of the Magi and the temple of Nihlathak are not 
 ### Potions
 
 The screen shows how many potions you carry, above your life, for example `Life 8/10  Mana 10/10  Rejuvenation 2/4`.
-The organizer never drinks for you. It does three things:
+The organizer never drinks for you. It does four things:
 
 - **Fills the belt** with the potions of the backpack, the weakest first. The first two columns are for life and the last
   two for mana. A potion in the wrong column goes to the right one, or to the backpack.
 - **Picks up potions** that are very close to you, until you carry the number in `target-finder.ini`. It takes the strongest
   first, and leaves the ones that you dropped. It does not pick up in towns.
+- **Replaces a weak potion.** When you already carry that number and a stronger potion is very close to you, it drops your
+  weakest one of the same type and takes the strong one. It waits while a monster is within about 20 steps, and while you
+  hold a mouse button. `replace=0` in `target-finder.ini` turns this off.
 - **Keeps a potion that you do not need.** With 95% of your life or more, the key of a life potion does nothing. The same
   goes for mana. A rejuvenation potion is kept only when both are full. Potions for the mercenary are never stopped.
 

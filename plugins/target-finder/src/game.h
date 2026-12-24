@@ -151,7 +151,9 @@ constexpr uint32_t LAST_OFFLINE_MODE    = 1;      // 0 and 1 are single player; 
 constexpr size_t MONSTERS = 0xA78, MONSTER_COUNT = 0xA80, MONSTER_SIZE = 0x1A8, MONSTER_TITLE = 6;
 constexpr size_t SUPER_UNIQUES = 0xAD4, SUPER_UNIQUE_COUNT = 0xADC, SUPER_UNIQUE_SIZE = 0x34, SUPER_UNIQUE_TITLE = 2;
 
-constexpr uint32_t UNIT_ITEM = 4;
+constexpr uint32_t UNIT_MONSTER = 1, UNIT_ITEM = 4;  // townspeople and mercenaries are monsters too
+constexpr uint32_t MONSTER_DYING = 0, MONSTER_DEAD = 12;  // modes of a monster
+constexpr int      ALIGNMENT_GOOD = 2;                     // the mercenary and the summoned creatures
 constexpr uint32_t ITEM_STORED = 0, ITEM_ON_GROUND = 3;  // modes of an item
 constexpr uint8_t  PAGE_BACKPACK    = 0;
 constexpr int      BACKPACK_GRID    = 2;  // in Inventory::grids
@@ -164,6 +166,7 @@ constexpr uint32_t COMMAND_HOLD_FROM_BELT     = 0x24;  // unit id; the item goes
 constexpr uint32_t COMMAND_HOLD_FROM_BACKPACK = 0x19;  // unit id
 constexpr uint32_t COMMAND_PLACE_IN_BELT      = 0x23;  // unit id, slot
 constexpr uint32_t COMMAND_PLACE_IN_BACKPACK  = 0x18;  // unit id, column, row, page
+constexpr uint32_t COMMAND_DROP               = 0x17;  // unit id; from the cursor to the ground
 constexpr int      BODY_BELT      = 8;  // the place of the worn belt
 constexpr uint32_t NO_BELT        = 2;  // the row of belts.txt for a character without a belt
 constexpr uint32_t BLOCKS_PICKING_UP = 0x804;  // the flags of Collision that the game tests before it picks up an item
@@ -242,6 +245,7 @@ struct ItemApi {
 	uint32_t(__stdcall* getBeltType)(Unit*);  // the row of belts.txt for a belt
 	void(__stdcall* getBeltRow)(uint32_t type, int wideScreen, BeltRow* row);
 	int(__stdcall* getGoldLimit)(Unit*);  // the most gold that the character can carry
+	int(__stdcall* getAlignment)(Unit*);  // of a monster
 };
 
 struct QuestLog {
@@ -313,6 +317,7 @@ constexpr Check CHECKS[] = {
 	{ 0x221ED0, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x08, 0x85, 0xC0, 0x74, 0x05, 0x83, 0x38 } },
 	{ 0x260CB0, { 0x55, 0x8B, 0xEC, 0x8B, 0x4D, 0x08, 0x8B, 0x15, 0xF8, 0xD4, 0x96, 0x00 } },
 	{ 0x222E70, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x08, 0x6A, 0x00, 0x6A, 0x0C, 0x50, 0xE8 } },
+	{ 0x2259B0, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x08, 0x85, 0xC0, 0x75, 0x06, 0x33, 0xC0 } },
 	{ 0x227E70, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x08, 0x85, 0xC0, 0x74, 0x12, 0x83, 0x38 } },
 	{ 0x2280A0, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x08, 0x85, 0xC0, 0x74, 0x16, 0x83, 0x38 } },
 	{ 0x229BB0, { 0x55, 0x8B, 0xEC, 0x53, 0x8B, 0x5D, 0x08, 0x85, 0xDB, 0x75, 0x07, 0x33 } },
@@ -408,6 +413,7 @@ inline auto LoadItemApi(uintptr_t base) -> ItemApi {
 	at(api.getBeltType, 0x221ED0);
 	at(api.getBeltRow, 0x260CB0);
 	at(api.getGoldLimit, 0x222E70);
+	at(api.getAlignment, 0x2259B0);
 	return api;
 }
 

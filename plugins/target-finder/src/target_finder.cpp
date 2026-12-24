@@ -236,8 +236,10 @@ void OrganizePotions(d2::Unit* player, const d2::Level& level) {
 		else g_game.print(L"Could not finish organizing the backpack.", COLOR_RED);
 	}
 	const auto action       = g_potions.Update(g_itemGame, player, g_game.getUnitRoom(player), level.number, mousePressed, GetTickCount());
+	static int monster = -1;  // the last one that was logged
+	if (const int nearby = g_potions.MonsterNearby(); nearby >= 0 && nearby != monster) Log("replacement waits: monster %d is near", monster = nearby);
 	if (action.kind == Kind::None) return;
-	constexpr const char* NAMES[] = { "", "to the belt", "pick up", "hold", "place", "not moved" };
+	constexpr const char* NAMES[] = { "", "to the belt", "pick up", "hold", "place", "drop", "not moved" };
 	Log("potion %.3s %u %s (life %d, mana %d, rejuvenation %d)", reinterpret_cast<const char*>(&action.code), action.id, NAMES[action.kind],
 		g_potions.Count(target_finder::Life), g_potions.Count(target_finder::Mana), g_potions.Count(target_finder::Rejuvenation));
 }
@@ -431,6 +433,7 @@ void ReadSettings() {
 	auto&      potions = g_potions.settings;
 	const auto read    = [&](const wchar_t* name, int fallback) { return static_cast<int>(GetPrivateProfileIntW(L"potions", name, fallback, path)); };
 	potions.enabled                             = read(L"enabled", potions.enabled) != 0;
+	potions.replace                             = read(L"replace", potions.replace) != 0;
 	potions.wanted[target_finder::Life]         = read(L"life", potions.wanted[target_finder::Life]);
 	potions.wanted[target_finder::Mana]         = read(L"mana", potions.wanted[target_finder::Mana]);
 	potions.wanted[target_finder::Rejuvenation] = read(L"rejuvenation", potions.wanted[target_finder::Rejuvenation]);

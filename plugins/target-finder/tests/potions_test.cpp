@@ -98,6 +98,14 @@ static void Send(uint32_t command, uint32_t id, const std::string& place = "") {
 	if (!g_answers) return;
 	for (auto* item : g_items) {
 		if (item->unit.id != id) continue;
+		if (command == COMMAND_DROP) {
+			CHECK(g_cursor == &item->unit);
+			g_cursor              = nullptr;
+			item->unit.mode       = ITEM_ON_GROUND;
+			item->unit.nextInRoom = g_room.firstUnit;
+			g_room.firstUnit      = &item->unit;
+			return;
+		}
 		CHECK(!g_cursor);
 		if (command == COMMAND_HOLD_FROM_BELT || command == COMMAND_HOLD_FROM_BACKPACK) {
 			CHECK(item->unit.mode == (command == COMMAND_HOLD_FROM_BELT ? 2u : ITEM_STORED));
@@ -121,7 +129,7 @@ static void Send(uint32_t command, uint32_t id, const std::string& place = "") {
 	}
 }
 static void __fastcall SendId(uint32_t command, uint32_t id) {
-	CHECK(command == COMMAND_MOVE_TO_BELT || command == COMMAND_HOLD_FROM_BELT || command == COMMAND_HOLD_FROM_BACKPACK);
+	CHECK(command == COMMAND_MOVE_TO_BELT || command == COMMAND_HOLD_FROM_BELT || command == COMMAND_HOLD_FROM_BACKPACK || command == COMMAND_DROP);
 	Send(command, id);
 }
 static void __fastcall SendUnit(uint32_t command, uint32_t type, uint32_t id, uint32_t option) {
@@ -150,10 +158,12 @@ static void __stdcall GetBeltRow(uint32_t type, int, BeltRow* row) {
 }
 
 static auto __stdcall GetGoldLimit(Unit*) -> int { return 1000; }
+static int  g_alignment = 0;
+static auto __stdcall GetAlignment(Unit*) -> int { return g_alignment; }
 
 static const ItemApi GAME { GetCursorItem, GetFirstItem, GetNextItem, GetPage, GetCode, GetBeltItem, FindBeltSlot, GetMaxLife,
 	GetMaxMana, GetStat, GetDistance, IsBlocked, IsBusy, SendId, SendUnit, g_panels,
-	SendIdAndSlot, SendIdAndPlace, GetWornItem, GetBeltType, GetBeltRow, GetGoldLimit };
+	SendIdAndSlot, SendIdAndPlace, GetWornItem, GetBeltType, GetBeltRow, GetGoldLimit, GetAlignment };
 
 static void Reset() {
 	for (auto* item : g_items) delete item;
@@ -377,6 +387,93 @@ static void TestGold() {
 	CHECK(g_sent.empty());
 }
 
+static void TestReplace() {
+	const auto start = [](PotionOrganizer& organizer) {
+		Reset();
+		organizer                                      = PotionOrganizer {};
+		organizer.settings.wanted[target_finder::Life] = 3;
+		Belt("hp3 ", 0), Belt("hp1 ", 1), Belt("hp2 ", 4);
+	};
+	PotionOrganizer organizer;
+
+	// The weakest one goes, and the strong one comes. Then the second weakest.
+	start(organizer);
+	Ground("hp4 "), Ground("hp2 "), Ground("mp1 ");
+	organizer.settings.wanted[target_finder::Mana] = 0;
+	Run(organizer, TOWN);
+	CHECK(g_sent.empty());
+	Run(organizer, FIELD, 4000, true);
+	CHECK(g_sent.empty());  // a mouse button is down
+	Run(organizer, FIELD, 30000);
+	CHECK(g_sent.size() == 3 && g_sent[0] == "36:2" && g_sent[1] == "23:2" && g_sent[2] == "22:4");  // after that, nothing is weaker than the ones carried
+	CHECK(organizer.Count(target_finder::Life) == 3 && !g_cursor);
+	Ground("hp5 ");
+	Run(organizer, FIELD, 30000);
+	CHECK(organizer.Count(target_finder::Life) == 3 && g_sent.size() == 6 && g_sent[3] == "36:3");
+
+	// With more than the wanted number, and a full backpack.
+	start(organizer);
+	organizer.settings.wanted[target_finder::Life] = 2;
+	auto* other = &Add("cap ")->unit;
+	std::fill(std::begin(g_cells), std::end(g_cells), other);
+	Ground("hp5 ");
+	Run(organizer);
+	CHECK((g_sent == Sent { "36:2", "23:2", "22:5" }) && organizer.Count(target_finder::Life) == 3);
+
+	// Off, or with nothing better.
+	start(organizer);
+	organizer.settings.replace = false;
+	Ground("hp5 ");
+	Run(organizer);
+	CHECK(g_sent.empty());
+	start(organizer);
+	Ground("hp1 "), Ground("hp5 ", 9);
+	Run(organizer);
+	CHECK(g_sent.empty());
+
+	// A living monster near delays it, but the mercenary does not.
+	start(organizer);
+	Ground("hp5 ");
+	auto* monster      = Ground("    ", 15);
+	monster->unit.type = UNIT_MONSTER;
+	monster->unit.row  = 19;
+	monster->unit.mode = 1;
+	Run(organizer);
+	CHECK(g_sent.empty() && organizer.MonsterNearby() == 19);
+	g_alignment = ALIGNMENT_GOOD;
+	Run(organizer);
+	CHECK(g_sent.size() == 3 && organizer.MonsterNearby() == -1);
+	g_alignment = 0;
+	start(organizer);
+	Ground("hp5 ");
+	monster            = Ground("    ", 15);
+	monster->unit.type = UNIT_MONSTER;
+	monster->unit.mode = MONSTER_DEAD;
+	Run(organizer);
+	CHECK(g_sent.size() == 3);
+
+	// The strong one disappears while the weak one is on the cursor. The weak one goes back.
+	start(organizer);
+	auto* strong = Ground("hp5 ");
+	organizer.Update(GAME, &g_player, &g_room, FIELD, false, g_now += 40);
+	CHECK(g_cursor);
+	RemoveFromGround(&strong->unit);
+	Run(organizer);
+	CHECK(!g_cursor && organizer.Count(target_finder::Life) == 3 && g_sent.size() == 2);
+
+	// The game does not drop the weak one. It gives up without taking the clicks forever.
+	start(organizer);
+	Ground("hp5 ");
+	organizer.Update(GAME, &g_player, &g_room, FIELD, false, g_now += 40);
+	g_answers = false;
+	Run(organizer, FIELD, 30000);
+	CHECK(!organizer.IsHolding(g_now) && g_sent[1] == "23:2" && g_sent[2] == "23:2" && g_sent.size() == 6);
+	g_answers = true;
+	PutInBelt(std::exchange(g_cursor, nullptr), 1);
+	Run(organizer, FIELD, 10000);
+	CHECK(g_sent.size() == 6);  // it does not start again soon
+}
+
 static void TestNoAnswer() {
 	Reset();
 	PotionOrganizer organizer;
@@ -431,6 +528,7 @@ int main() {
 	TestColumns();
 	TestNoPlace();
 	TestGold();
+	TestReplace();
 	TestNoAnswer();
 	TestWaits();
 	TestWasted();
