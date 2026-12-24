@@ -7,4 +7,5 @@
 # Commands
 
 - Plugin tests and DLL: `plugins/map-target/build.sh`
+- Target Finder tests and DLL (original game): `plugins/target-finder/build.sh`
 - Automap tool tests: `cd tools/automap && python3 -m unittest discover tests`
