@@ -303,12 +303,19 @@ struct TileApi {
 	TileSet** tileSets;  // the first of the loaded ones
 };
 
+struct PictureTextures {  // of the 3D renderers, which write here and need zeros at first
+	struct {
+		uint32_t size, number;  // which texture, or zeros
+	} places[4];  // for the ways to draw a picture
+	uint32_t spare[8];
+};
+
 struct Picture {  // one frame of an animation, ready to draw
 	uint32_t flags;
 	int32_t  width, height;
 	int32_t  x, y;  // from the point where it is drawn to its left side and its last row
 	uint32_t unknown14;
-	void*    texture;  // null until a 3D renderer draws it
+	PictureTextures* textures;  // the 3D renderers stop the game if it is null
 	int32_t  size;     // of the data, in bytes
 	uint8_t  data[1];
 };
@@ -340,7 +347,7 @@ struct PictureRequest {  // the game fills it to draw one part of a unit
 
 static_assert(offsetof(Picture, data) == 0x20 && offsetof(PictureRequest, component) == 5 && offsetof(PictureRequest, picture) == 0x3C);
 static_assert(offsetof(PictureRequest, componentCode) == 0x1C && offsetof(PictureRequest, file) == 0x34 && sizeof(PictureRequest) == 0x48);
-static_assert(offsetof(Picture, texture) == 0x18 && offsetof(PictureFile, picture) == 0x18);
+static_assert(offsetof(Picture, textures) == 0x18 && offsetof(PictureFile, picture) == 0x18);
 
 constexpr uint8_t COMPONENT_HEAD = 0, COMPONENT_BODY = 1, COMPONENT_RIGHT_HAND = 5, COMPONENT_LEFT_HAND = 6;
 

@@ -101,7 +101,7 @@ static void TestPainting() {
 		auto       packed   = Pack(*painted);
 		const auto unpacked = Unpack(*AsPicture(packed));
 		CHECK(unpacked && unpacked->pixels == painted->pixels && unpacked->left == painted->left && unpacked->top == painted->top);
-		CHECK(AsPicture(packed)->size == static_cast<int>(packed.size() - 0x20) && !AsPicture(packed)->texture);
+		CHECK(AsPicture(packed)->size == static_cast<int>(packed.size() - 0x20) && !AsPicture(packed)->textures);
 	}
 	CHECK(!PaintHat(Canvas(-128, -255, 256, 256), { 120, -255, 10 }, 10, 1, colors));  // too large with the hat
 
@@ -142,6 +142,9 @@ static void TestMonsters() {
 	head.direction = 16;
 	auto* left     = monsters.PictureFor(&skeleton, head, nullptr, load);
 	CHECK(left && left->version == 6 && left->directions == 1 && left->frames == 1 && left->picture->height > 10);
+	const auto* textures = left ? left->picture->textures : nullptr;  // the game writes there
+	CHECK(textures && reinterpret_cast<uint8_t*>(left->picture) - reinterpret_cast<const uint8_t*>(textures) == sizeof(PictureTextures));
+	for (const auto& place : textures->places) CHECK(place.size == 0 && place.number == 0);
 	CHECK(left == monsters.PictureFor(&skeleton, head, nullptr, load) && loads == 3);
 	head.direction = 48;
 	auto* right    = monsters.PictureFor(&skeleton, head, nullptr, load);
