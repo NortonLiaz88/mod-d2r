@@ -5,11 +5,11 @@ A plugin for the original Diablo II: Lord of Destruction, version 1.14d, in sing
 It reveals the whole automap of the area where you are, with its exits, waypoint, chests and quest objects.
 It also lets you pick a target in that area, or an important area of the act, and follow an arrow to it.
 It organizes your potions: it fills the belt, picks up the ones you need, and does not let you waste them.
-It also picks up gold and organizes the backpack.
+It also picks up gold, organizes the backpack, and says which items to wear, put in the cube, keep or sell.
 
-Revealing the map, the arrow, the routes to other areas, the way on foot and the potion organizer work in the running game.
-The marked points, the gold and the backpack pass their tests with a fake game, but have not been tested in a
-running game yet.
+Revealing the map, the arrow, the routes to other areas, the way on foot, the potions, the gold and the backpack
+work in the running game. The marked points and the item hints pass their tests with a fake game, but have not been
+tested in a running game yet.
 
 ## Install
 
@@ -29,6 +29,7 @@ To uninstall, delete both files.
 | Ctrl + F9 | Go to the next important area of the act, in the order of the story |
 | Middle mouse button | Mark the point under the mouse on the open automap |
 | Shift + F9 | Hide the arrow |
+| F10 | Show or hide the item hints |
 | Shift + F11 | Organize the backpack |
 | Ctrl + F11 | Turn the potion and gold organizer on or off |
 
@@ -73,6 +74,23 @@ inventory open or closed. Each item passes through the cursor for a moment, and 
 that moment, so use it when no monster is near. If you hold a mouse button, it waits.
 A charm has no effect while it moves. If the backpack is as good as the plugin can make it, nothing moves.
 
+### Item hints
+
+F10 turns the hints on. While the inventory is open, each item of the backpack has a colored frame, and a list on the left
+half of the screen says why. The list hides when another panel, such as the stash, is open there. The plugin only shows
+hints: it does not move or sell any item.
+
+| Frame | Group | Items |
+| --- | --- | --- |
+| Green | Wear | You can use it now, and it is better than the item in use. The list shows what you win and lose |
+| Blue | Cube | You have the three equal gems, runes or potions that the Horadric Cube upgrades, counting the stash and the cube |
+| Purple | Identify first | Its attributes are not known yet |
+| Gold | Keep | Unique, set and crafted items, gems, runes, jewels, charms, plain items with sockets, and good magic and rare items |
+| Red | Sell | The other weapons, armor and jewelry, with the price that a merchant pays |
+
+The plugin compares items by their defense or damage and by a sum of their attributes, so it does not know your build.
+It compares a weapon only with one of the same kind. Potions, scrolls, keys and quest items have no frame.
+
 ### Settings
 
 `target-finder.ini` changes the keys, the columns and the number of potions, turns off the marks, or reveals each area when you enter it.
@@ -83,8 +101,8 @@ If something goes wrong, `target-finder.log`, in the same folder, says what happ
 
 `Game.exe` loads `version.dll` from its own folder before the one in Windows. The plugin passes the original functions on to
 Windows, and changes no file of the game. In memory, it replaces the pointer to `PeekMessageA`, to run once in
-each turn of the main loop, one call in the function that draws a frame, to draw the arrow under the game's panels, and two
-calls made just before the game uses an item, to keep the potions that you do not need.
+each turn of the main loop, two calls in the function that draws a frame, to draw the arrow under the game's panels and the
+item hints over them, and two calls made just before the game uses an item, to keep the potions that you do not need.
 
 To move or pick up an item, it sends the same command as your click, so the game applies its own rules.
 

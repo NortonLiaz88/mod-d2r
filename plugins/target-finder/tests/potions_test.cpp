@@ -15,7 +15,7 @@ static int g_failures = 0;
 	if (!(condition)) printf("line %d failed: %s\n", __LINE__, #condition), ++g_failures
 
 constexpr uint32_t FIELD = 2, TOWN = 1;
-constexpr uint8_t  PAGE_NONE = 0xFF, PAGE_STASH = 4;
+constexpr uint8_t  PAGE_NONE = 0xFF;
 
 struct Item {
 	Unit     unit {};

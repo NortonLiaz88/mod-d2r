@@ -157,6 +157,7 @@ constexpr uint8_t  PAGE_BACKPACK    = 0;
 constexpr int      BACKPACK_GRID    = 2;  // in Inventory::grids
 constexpr int      BELT_SLOTS = 16, BELT_COLUMNS = 4;
 constexpr int      STAT_LIFE = 6, STAT_MANA = 8, STAT_GOLD = 14;
+constexpr uint8_t  PAGE_CUBE = 3, PAGE_STASH = 4;
 constexpr uint32_t COMMAND_PICK_UP     = 0x16;  // unit type, unit id, 0 for the belt or backpack
 constexpr uint32_t COMMAND_MOVE_TO_BELT = 0x63;  // unit id
 constexpr uint32_t COMMAND_HOLD_FROM_BELT     = 0x24;  // unit id; the item goes to the cursor
@@ -170,6 +171,9 @@ constexpr int      PICK_UP_DISTANCE  = 4;      // in subtiles; from farther away
 // Panels that are open when their value is not 0: inventory, conversation, menu, shop, waypoint, trade, stash and cube.
 constexpr int PANEL_INVENTORY = 0x01;
 constexpr int PANELS[] = { PANEL_INVENTORY, 0x08, 0x09, 0x0C, 0x14, 0x17, 0x19, 0x1A };
+
+// The ones that cover the left half of the screen: character, conversation, shop, quests, waypoint, party, trade, stash, cube and mercenary.
+constexpr int LEFT_PANELS[] = { 0x02, 0x08, 0x0C, 0x0F, 0x14, 0x16, 0x17, 0x19, 0x1A, 0x24 };
 
 // Everything the plugin reads or calls in the game. Tests replace it with a small fake game.
 struct Api {
@@ -240,6 +244,25 @@ struct ItemApi {
 	int(__stdcall* getGoldLimit)(Unit*);  // the most gold that the character can carry
 };
 
+struct QuestLog {
+	const uint8_t* flags;
+};
+
+// What the item hints use, besides ItemApi.
+struct HintApi {
+	uint32_t(__stdcall* getQuality)(Unit*);
+	uint32_t(__stdcall* getFlags)(Unit*, uint32_t mask, int line, const char* file);
+	uint32_t(__stdcall* getType)(Unit*);         // the row of itemtypes.txt
+	int(__stdcall* isType)(Unit*, int type);     // also true for the types that include it
+	const uint8_t*(__stdcall* getItemRow)(uint32_t row);
+	void(__stdcall* getBodyPlaces)(Unit*, uint8_t* first, uint8_t* second);
+	int(__stdcall* canWear)(Unit* item, Unit* player, int alreadyWorn, int* strength, int* dexterity, int* level);
+	int(__stdcall* getPrice)(Unit* player, Unit* item, int difficulty, const QuestLog* quests, uint32_t merchant, int kind);
+	void(__fastcall* getName)(Unit*, wchar_t* text, int size);
+	void(__stdcall* box)(int x1, int y1, int x2, int y2, int paletteColor, int alpha);
+	const uint8_t* difficulty;
+};
+
 // The first bytes of each function. If they differ, this is another version of the game.
 struct Check {
 	uint32_t offset;
@@ -290,6 +313,18 @@ constexpr Check CHECKS[] = {
 	{ 0x221ED0, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x08, 0x85, 0xC0, 0x74, 0x05, 0x83, 0x38 } },
 	{ 0x260CB0, { 0x55, 0x8B, 0xEC, 0x8B, 0x4D, 0x08, 0x8B, 0x15, 0xF8, 0xD4, 0x96, 0x00 } },
 	{ 0x222E70, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x08, 0x6A, 0x00, 0x6A, 0x0C, 0x50, 0xE8 } },
+	{ 0x227E70, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x08, 0x85, 0xC0, 0x74, 0x12, 0x83, 0x38 } },
+	{ 0x2280A0, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x08, 0x85, 0xC0, 0x74, 0x16, 0x83, 0x38 } },
+	{ 0x229BB0, { 0x55, 0x8B, 0xEC, 0x53, 0x8B, 0x5D, 0x08, 0x85, 0xDB, 0x75, 0x07, 0x33 } },
+	{ 0x2335F0, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x08, 0x3B, 0x05, 0x58, 0xCA, 0x96, 0x00 } },
+	{ 0x22EAF0, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x14, 0x83, 0xEC, 0x1C, 0x53, 0x33, 0xDB } },
+	{ 0x22EA80, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x08, 0x85, 0xC0, 0x74, 0x53, 0x83, 0x38 } },
+	{ 0x22FDC0, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x1C, 0x8B, 0x4D, 0x18, 0x8B, 0x55, 0x14 } },
+	{ 0x08C060, { 0x55, 0x8B, 0xEC, 0xB8, 0xD8, 0x1B, 0x00, 0x00, 0xE8, 0x43, 0x71, 0x1F } },
+	{ 0x0F6300, { 0x55, 0x8B, 0xEC, 0x8B, 0x4D, 0x08, 0x56, 0x8B, 0x75, 0x10, 0x3B, 0xF1 } },
+	{ 0x22B400, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x08, 0x85, 0xC0, 0x75, 0x1F, 0x68, 0x7D } },
+	{ 0x04DCD0, { 0xA0, 0x0C, 0x06, 0x7A, 0x00, 0xC3, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC } },
+	{ 0x057037, { 0xE8, 0x34, 0xC4, 0xFF, 0xFF, 0x39, 0x1D, 0xD0, 0x27, 0x7A, 0x00, 0x74 } },
 	{ 0x098B3B, { 0xE8, 0x00, 0x97, 0x02, 0x00, 0x85, 0xC0, 0x0F, 0x85, 0xAC, 0x00, 0x00 } },
 	{ 0x0878AE, { 0xE8, 0x8D, 0xA9, 0x03, 0x00, 0x85, 0xC0, 0x0F, 0x85, 0xBB, 0x00, 0x00 } },
 };
@@ -299,6 +334,8 @@ constexpr uint32_t PEEK_MESSAGE_IMPORT  = 0x2CC480;  // where Game.exe keeps the
 constexpr uint32_t MAIN_LOOP_RETURN     = 0x051BD2;  // the call from the main loop, between two game steps
 constexpr uint32_t DRAW_CALL            = 0x056FAA;  // a call made in each frame after the automap and before the panels
 constexpr uint32_t DRAW_CALL_TARGET     = 0x055510;
+constexpr uint32_t PANEL_DRAW_CALL        = 0x057037;  // a call made in each frame after the inventory
+constexpr uint32_t PANEL_DRAW_CALL_TARGET = 0x053470;
 // Two calls of isBusy, made just before the game uses an item. When it returns 1, the game does nothing.
 constexpr uint32_t USE_FROM_BELT_CALL     = 0x098B3B;  // here ebx is not 0 when the item is for the mercenary
 constexpr uint32_t USE_FROM_BACKPACK_CALL = 0x0878AE;
@@ -371,6 +408,23 @@ inline auto LoadItemApi(uintptr_t base) -> ItemApi {
 	at(api.getBeltType, 0x221ED0);
 	at(api.getBeltRow, 0x260CB0);
 	at(api.getGoldLimit, 0x222E70);
+	return api;
+}
+
+inline auto LoadHintApi(uintptr_t base) -> HintApi {
+	const auto at = [base]<typename T>(T& target, uint32_t offset) { target = reinterpret_cast<T>(base + offset); };
+	HintApi    api {};
+	at(api.getQuality, 0x227E70);
+	at(api.getFlags, 0x2280A0);
+	at(api.getType, 0x22B400);
+	at(api.isType, 0x229BB0);
+	at(api.getItemRow, 0x2335F0);
+	at(api.getBodyPlaces, 0x22EA80);
+	at(api.canWear, 0x22EAF0);
+	at(api.getPrice, 0x22FDC0);
+	at(api.getName, 0x08C060);
+	at(api.box, 0x0F6300);
+	at(api.difficulty, 0x3A060C);
 	return api;
 }
 
