@@ -97,7 +97,8 @@ static auto MakeItems() -> ItemApi {
 	return api;
 }
 static const ItemApi ITEMS = MakeItems();
-static const HintApi GAME { GetQuality, GetFlags, GetType, IsType, GetItemRow, GetBodyPlaces, CanWear, GetPrice, GetName, DrawBox, &g_difficulty };
+static const GridLayout BACKPACK { 10, 4, 0, 339, 626, 255, 368, 29, 29 };
+static const HintApi    GAME { GetQuality, GetFlags, GetType, IsType, GetItemRow, GetBodyPlaces, CanWear, GetPrice, GetName, DrawBox, &g_difficulty, &BACKPACK };
 
 static void Reset() {
 	g_items.clear();

@@ -7,13 +7,17 @@
 #include "game.h"
 #include "hats.h"
 #include "hints.h"
+#include "loot.h"
+#include "map_icons.h"
 #include "menu.h"
 #include "potions.h"
 #include "reveal.h"
 #include "routes.h"
+#include "status.h"
 #include "targets.h"
 #include "tree_lights.h"
 
+#include <array>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
@@ -62,6 +66,14 @@ target_finder::ChristmasMonsters   g_monsters;
 target_finder::TreeLights          g_treeLights;
 bool                               g_hatDrawn = false;
 d2::HintApi                        g_hintGame;
+d2::StatusApi                      g_statusGame;
+target_finder::MapPlaces           g_places;
+d2::LootApi                        g_lootGame;
+target_finder::LootSettings        g_loot;
+target_finder::LootWatch           g_lootWatch;
+DWORD                              g_lootTime  = 0;     // when the plugin looked for good items
+int                                g_hideLabel = 0;     // 1 leaves out the label that the game writes now
+target_finder::StatusSettings      g_status;
 std::vector<target_finder::Hint>   g_hints;
 target_finder::Menu                g_menu;
 WPARAM                             g_menuTook  = 0;  // the key that the menu used last, until it is up
@@ -97,25 +109,6 @@ auto CALLBACK LogCrash(EXCEPTION_POINTERS* info) -> LONG {
 	return EXCEPTION_CONTINUE_SEARCH;
 }
 
-void Reveal() {
-	const auto result = target_finder::RevealCurrentLevel(g_game);
-	using Status      = target_finder::RevealResult;
-	if (result.status == Status::NotReady) {
-		if (static_cast<LONG>(GetTickCount() - g_waitEnd) < 0) return;  // try again in the next turn
-		g_waiting = false;
-		Log("the area was not ready");
-		return;
-	}
-	g_waiting = false;
-	if (result.status == Status::Network) {
-		Log("off: this is a network game (mode %u)", *g_game.mode);
-		g_game.print(L"Target Finder works only in single player.", COLOR_RED);
-		return;
-	}
-	Log("revealed area %u: %d rooms, %d objects, %d waypoint tiles", result.level, result.rooms, result.objects, result.waypointTiles);
-	g_game.print(L"Map revealed.", COLOR_GREEN);
-}
-
 auto CurrentLevel(d2::Unit* player) -> const d2::Level* {
 	auto* room = player ? g_game.getUnitRoom(player) : nullptr;
 	return room && room->room2 ? room->room2->level : nullptr;
@@ -148,8 +141,30 @@ void CollectOnce(d2::Unit* player, const d2::Level& level) {
 	const auto position = target_finder::PixelsToWorld(g_draw.unitX(player), g_draw.unitY(player));
 	g_targets           = target_finder::CollectTargets(g_game, level, position.x, position.y, g_map);
 	g_targetLevel       = level.number;
+	g_places.Remember(level.number, g_targets);
 	Log("area %u: %u targets, player at %d,%d", level.number, static_cast<unsigned>(g_targets.size()), position.x, position.y);
 	for (const auto& target : g_targets) Log("  %ls (kind %d) at %d,%d", target.name, target.kind, target.x, target.y);
+}
+
+void Reveal() {
+	const auto result = target_finder::RevealCurrentLevel(g_game);
+	using Status      = target_finder::RevealResult;
+	if (result.status == Status::NotReady) {
+		if (static_cast<LONG>(GetTickCount() - g_waitEnd) < 0) return;  // try again in the next turn
+		g_waiting = false;
+		Log("the area was not ready");
+		return;
+	}
+	g_waiting = false;
+	if (result.status == Status::Network) {
+		Log("off: this is a network game (mode %u)", *g_game.mode);
+		g_game.print(L"Target Finder works only in single player.", COLOR_RED);
+		return;
+	}
+	Log("revealed area %u: %d rooms, %d objects, %d waypoint tiles", result.level, result.rooms, result.objects, result.waypointTiles);
+	g_game.print(L"Map revealed.", COLOR_GREEN);
+	auto* player = g_game.getPlayer();
+	if (const auto* level = CurrentLevel(player); level && g_places.enabled) CollectOnce(player, *level);  // for the icons
 }
 
 void SelectNextTarget(d2::Unit* player, const d2::Level& level) {
@@ -218,8 +233,8 @@ void DrawPotions() {
 		int            color;
 	} LABELS[] = { { L"Life", COLOR_RED }, { L"Mana", COLOR_BLUE }, { L"Rejuvenation", COLOR_PURPLE } };
 	const int font = g_draw.setFont(target_finder::FONT);
-	int       x    = 10;
-	const int y    = *g_draw.screenHeight - 118;
+	int       x    = target_finder::STATUS_X;
+	const int y    = *g_draw.screenHeight - target_finder::STATUS_BOTTOM;
 	for (int type = 0; type < target_finder::POTION_TYPES; ++type) {
 		wchar_t text[40];
 		swprintf(text, std::size(text), L"%ls %d/%d", LABELS[type].name, g_potions.Count(static_cast<target_finder::PotionType>(type)), g_potions.settings.wanted[type]);
@@ -363,16 +378,89 @@ __attribute__((naked)) void OnDrawWorldPart() {
 	asm("popl %%eax\n\tpushl %%esi\n\tpushl %%eax\n\tjmp %P0" : : "i"(DrawWorldPart));
 }
 
+auto IsLootFiltered() -> bool { return g_lastLevel != 0 && *g_game.mode <= d2::LAST_OFFLINE_MODE; }
+
+// Writes the name of an item on the ground in the style of the filter. The buffer of the game has room for 128 characters.
+void WriteStyledName(const target_finder::Loot& loot, wchar_t* text) {
+	constexpr size_t MOST = 127;
+	const auto       name = target_finder::StyleName(g_loot, loot, text);
+	if (name.size() <= MOST) wmemcpy(text, name.c_str(), name.size() + 1);
+}
+
+// Game.exe calls this for each item on the ground while the player holds Alt.
+void __fastcall OnGroundName(d2::Unit* item, wchar_t* text, int size) {
+	g_lootGame.writeName(item, text, size);
+	g_hideLabel = 0;
+	if (!item || !text || !IsLootFiltered()) return;
+	const auto loot = target_finder::ReadLoot(g_itemGame, g_hintGame, g_lootGame, item);
+	g_hideLabel     = target_finder::IsHidden(g_loot, loot);
+	if (!g_hideLabel) WriteStyledName(loot, text);
+}
+
+// Then it looks for a free place for the label. Without one, it leaves the label out.
+uintptr_t g_findLabelPlace = 0;
+__attribute__((naked)) void OnGroundLabel() {
+	asm("cmpl $0, %0\n\tjne 1f\n\tjmp *%1\n1:\txorl %%eax, %%eax\n\tret $0x14" : : "m"(g_hideLabel), "m"(g_findLabelPlace));
+}
+
+// Game.exe calls this for the item under the mouse. This one is never hidden.
+void __fastcall OnHoveredName(d2::Unit* item, wchar_t* text, int size) {
+	if (!item || text || !IsLootFiltered()) return g_lootGame.writeName(item, text, size);
+	wchar_t name[256] {};
+	g_lootGame.writeName(item, name, std::size(name));
+	WriteStyledName(target_finder::ReadLoot(g_itemGame, g_hintGame, g_lootGame, item), name);
+	g_lootGame.drawLabel(name, *g_lootGame.labelX, *g_lootGame.labelY, 0, 1);
+}
+
+void WatchLoot(d2::Unit* player, uint32_t level) {
+	constexpr DWORD INTERVAL = 200;
+	constexpr int   SOUND    = 14;  // the one of a finished quest
+	const auto      now      = GetTickCount();
+	auto*           room     = g_game.getUnitRoom(player);
+	if (now - g_lootTime < INTERVAL || !room || !player->inventory || *g_game.mode > d2::LAST_OFFLINE_MODE) return;
+	g_lootTime = now;
+	bool sound = false;
+	for (const auto& drop : g_lootWatch.Update(g_loot, g_itemGame, g_hintGame, g_lootGame, g_draw, player, room, level)) {
+		constexpr struct {
+			const wchar_t* text;
+			int            color;
+		} KINDS[] = { { L"", 0 }, { L"Unique item: ", target_finder::TEXT_GOLD }, { L"Set item: ", COLOR_GREEN }, { L"Rune: ", target_finder::TEXT_ORANGE } };
+		const auto name = target_finder::ReadName(g_hintGame, drop.unit);
+		Log("good item: %ls", name.c_str());
+		if (!g_loot.notify) continue;
+		g_game.print((KINDS[drop.good].text + name).c_str(), KINDS[drop.good].color);
+		sound = true;
+	}
+	if (sound) g_lootGame.playSound(SOUND, nullptr, 0, 0, 0);
+}
+
 // Game.exe calls this to add the icon of a floor or wall tile to the automap.
 void __fastcall OnTileIcon(d2::AutomapCell* cell, d2::AutomapCell** tree) { target_finder::AddTileCell(g_game, cell, tree); }
 
 // Game.exe calls this in each frame, after the automap and before the panels.
+// The icons go over the line to the target.
+void DrawIcons() {
+	auto icons = g_places.Icons(g_game, g_lastLevel);
+	if (g_places.enabled && g_following && g_current.kind == target_finder::Target::Mark && g_targetLevel == g_lastLevel)
+		icons.push_back({ target_finder::PLACE_ICONS[g_current.kind], target_finder::WorldToPixels(g_current.x, g_current.y), {} });
+	if (g_loot.marks) {
+		for (auto& icon : g_lootWatch.Icons(g_lastLevel)) icons.push_back(std::move(icon));
+	}
+	target_finder::DrawMapIcons(g_draw, icons);
+}
+
 void OnDraw() {
 	if (g_christmas.enabled && g_lastLevel != 0) {
 		const auto* row = g_game.getLevelRow(g_lastLevel);
 		g_christmas.Draw(g_draw, row && row[d2::LEVEL_INSIDE_FIELD] == 0, GetTickCount());
 	}
-	if (g_potions.settings.enabled && g_lastLevel != 0 && *g_game.mode <= d2::LAST_OFFLINE_MODE) DrawPotions();
+	if (g_lastLevel != 0 && *g_game.mode <= d2::LAST_OFFLINE_MODE) {
+		if (g_potions.settings.enabled && g_status.potions) DrawPotions();
+		std::vector<std::wstring> lines;
+		if (g_status.area) lines.push_back(target_finder::AreaText(g_game.getLevelRow(g_lastLevel), *g_hintGame.difficulty));
+		if (auto* player = g_game.getPlayer(); player && g_status.experience) lines.push_back(target_finder::ExperienceText(g_statusGame, g_itemGame, player));
+		target_finder::DrawStatus(g_draw, lines);
+	}
 	if (g_following) {
 		auto*       player = g_game.getPlayer();
 		const auto* level  = CurrentLevel(player);
@@ -382,6 +470,7 @@ void OnDraw() {
 			target_finder::DrawTarget(g_draw, player, g_current, g_guide.From(g_map, here), onRoute ? g_routeNote : nullptr);
 		}
 	}
+	if (g_lastLevel != 0 && *g_game.mode <= d2::LAST_OFFLINE_MODE) DrawIcons();
 	g_nextDrawing();
 }
 
@@ -416,6 +505,8 @@ void ToggleChristmas() {
 	g_christmas.UpdateTrees(g_tileGame);
 	Save(L"christmas", L"enabled", g_christmas.enabled);
 }
+
+void ShowNumbers(bool shown) { *g_statusGame.lifeNumbers = *g_statusGame.manaNumbers = shown; }
 
 void TogglePotions() {
 	g_potions.settings.enabled = !g_potions.settings.enabled;
@@ -457,6 +548,8 @@ void OnMainLoop() {
 		if (!player) {  // the game ended; without a room, the player is only between two areas
 			g_destination = 0;
 			g_potions.Forget();
+			g_lootWatch.Forget();
+			g_places.Forget();
 			g_menu.Close();
 		}
 		g_waiting   = false;
@@ -464,6 +557,7 @@ void OnMainLoop() {
 		return;
 	}
 	if (g_christmas.enabled) g_monsters.Prepare(g_tileGame);
+	if (g_lastLevel == 0 && g_status.numbers) ShowNumbers(true);
 	if (!g_greeted) {
 		g_greeted = true;
 		const bool perspective = *reinterpret_cast<uint32_t*>(g_base + d2::PERSPECTIVE) != 0 && *reinterpret_cast<uint32_t*>(g_base + d2::PERSPECTIVE + 4) != 0;
@@ -512,6 +606,7 @@ void OnMainLoop() {
 	}
 	if (sort) SortBackpack(player);
 	OrganizePotions(player, *level);
+	WatchLoot(player, level->number);
 	if (IsPressed(g_menuKey, active)) {
 		if (*g_game.mode <= d2::LAST_OFFLINE_MODE) g_menu.Toggle();
 		else g_game.print(L"Target Finder works only in single player.", COLOR_RED);
@@ -546,6 +641,8 @@ void ChangeKey(Key& key, const wchar_t* section, int direction) {
 
 constexpr const wchar_t* COLUMN_WORDS[] = { L"life", L"mana", L"rejuvenation", L"any" };  // as in the settings file
 
+constexpr std::array<const wchar_t*, target_finder::HIDDEN_LOOT> HIDDEN_WORDS = { L"Nothing", L"Junk", L"+ Plain", L"+ Magic" };
+
 void BuildMenu() {
 	using target_finder::MenuRow;
 	using Text     = std::wstring;
@@ -566,6 +663,11 @@ void BuildMenu() {
 	const auto note   = [](const wchar_t* label) { return MenuRow { MenuRow::Note, label, {}, {}, {}, {} }; };
 	const auto key    = [](const wchar_t* label, Key& key, const wchar_t* section) {
 		return MenuRow { MenuRow::Value, label, [&key, section](int direction) { ChangeKey(key, section, direction); }, {}, [&key] { return KeyName(key); }, {} };
+	};
+	const auto choice = [](const wchar_t* label, int& setting, const std::array<const wchar_t*, target_finder::HIDDEN_LOOT>& words, const wchar_t* section, const wchar_t* name) {
+		const int  count  = static_cast<int>(words.size());
+		const auto change = [&setting, count, section, name](int direction) { Save(section, name, setting = (setting + direction + count) % count); };
+		return MenuRow { MenuRow::Value, label, change, {}, [&setting, &words]() -> Text { return words[setting]; }, {} };
 	};
 	auto&      potions     = g_potions.settings;
 	const auto organizes   = [] { return g_potions.settings.enabled; };
@@ -599,24 +701,47 @@ void BuildMenu() {
 	}
 
 	g_menu.tabs = {
-		{ L"Map",
+		{ L"Map", target_finder::ICON_TAB_MAP,
 			{
 				option(L"Reveal each area when you enter it", g_auto, L"reveal", L"automatic"),
+				option(L"Icons of the places on the automap", g_places.enabled, L"target", L"icons"),
 				option(L"Mark points with the middle button", g_marks, L"target", L"mark"),
 				button(L"Reveal this area now", [] {
 					g_waiting = true;
 					g_waitEnd = GetTickCount() + 3000;
 				}),
 			} },
-		{ L"Potions", potionRows },
-		{ L"Items",
+		{ L"Potions", target_finder::ICON_TAB_POTIONS, potionRows },
+		{ L"Items", target_finder::ICON_TAB_ITEMS,
 			{
 				toggle(L"Show hints in the open inventory", [] { return g_hintsOn; }, ToggleHints),
 				button(L"Organize the backpack now", [] {
 					if (auto* player = g_game.getPlayer(); player && player->inventory) SortBackpack(player);
 				}),
 			} },
-		{ L"Christmas",
+		{ L"Loot", target_finder::ICON_TAB_LOOT,
+			{
+				option(L"Colors of runes, gems and potions", g_loot.colors, L"loot", L"colors"),
+				option(L"Sockets and ethereal in the name", g_loot.details, L"loot", L"details"),
+				option(L"Item level in the name", g_loot.levels, L"loot", L"levels"),
+				choice(L"Hide on the ground", g_loot.hidden, HIDDEN_WORDS, L"loot", L"hide"),
+				number(L"Hide gold piles under", g_loot.gold, 5000, 50, L"", L"loot", L"gold", {}),
+				option(L"Message and sound for good drops", g_loot.notify, L"loot", L"notify"),
+				option(L"Good drops on the automap", g_loot.marks, L"loot", L"marks"),
+				number(L"Good runes from number", g_loot.rune, 33, 1, L"", L"loot", L"rune", {}),
+				note(L"Good drops: unique and set items, and these runes"),
+			} },
+		{ L"Interface", target_finder::ICON_TAB_INTERFACE,
+			{
+				toggle(L"Life and mana in numbers", [] { return g_status.numbers; }, [] {
+					ShowNumbers(g_status.numbers = !g_status.numbers);
+					Save(L"interface", L"numbers", g_status.numbers);
+				}),
+				option(L"Name and level of the area", g_status.area, L"interface", L"area"),
+				option(L"Experience to the next level", g_status.experience, L"interface", L"experience"),
+				option(L"Potions that you carry", g_status.potions, L"interface", L"potions", organizes),
+			} },
+		{ L"Christmas", target_finder::ICON_TAB_CHRISTMAS,
 			{
 				toggle(L"Christmas theme", isChristmas, ToggleChristmas),
 				option(L"Falling snow", g_christmas.snowfall, L"christmas", L"snowfall", isChristmas),
@@ -629,7 +754,7 @@ void BuildMenu() {
 				number(L"Trees with lights", g_treeLights.part, 100, 5, L"%", L"christmas", L"lights", isChristmas),
 				number(L"Monsters and people with hats", g_monsters.part, 100, 5, L"%", L"christmas", L"hats", isChristmas),
 			} },
-		{ L"Keys",
+		{ L"Keys", target_finder::ICON_TAB_KEYS,
 			{
 				key(L"This menu", g_menuKey, L"menu"),
 				key(L"Reveal the area", g_revealKey, L"reveal"),
@@ -697,10 +822,27 @@ void ReadSettings() {
 	g_targetKey.code = ReadKey(path, L"target", VK_F9);
 	g_hintKey.code   = ReadKey(path, L"hints", VK_F10);
 	g_menuKey.code   = ReadKey(path, L"menu", VK_F12);
+	g_places.enabled = GetPrivateProfileIntW(L"target", L"icons", 1, path) != 0;
 	g_marks          = GetPrivateProfileIntW(L"target", L"mark", 1, path) != 0;
 	g_auto           = GetPrivateProfileIntW(L"reveal", L"automatic", 0, path) != 0;
 
 	g_hintsOn        = GetPrivateProfileIntW(L"hints", L"enabled", 0, path) != 0;
+
+	const auto loot = [&](const wchar_t* name, int fallback, int most) { return std::clamp(static_cast<int>(GetPrivateProfileIntW(L"loot", name, fallback, path)), 0, most); };
+	g_loot.colors   = loot(L"colors", g_loot.colors, 1) != 0;
+	g_loot.details  = loot(L"details", g_loot.details, 1) != 0;
+	g_loot.levels   = loot(L"levels", g_loot.levels, 1) != 0;
+	g_loot.hidden   = loot(L"hide", g_loot.hidden, target_finder::HIDDEN_LOOT - 1);
+	g_loot.gold     = loot(L"gold", g_loot.gold, 5000);
+	g_loot.notify   = loot(L"notify", g_loot.notify, 1) != 0;
+	g_loot.marks    = loot(L"marks", g_loot.marks, 1) != 0;
+	g_loot.rune     = loot(L"rune", g_loot.rune, 33);
+
+	const auto isShown  = [&](const wchar_t* name) { return GetPrivateProfileIntW(L"interface", name, 1, path) != 0; };
+	g_status.numbers    = isShown(L"numbers");
+	g_status.area       = isShown(L"area");
+	g_status.experience = isShown(L"experience");
+	g_status.potions    = isShown(L"potions");
 
 	const auto isFestive    = [&](const wchar_t* name) { return GetPrivateProfileIntW(L"christmas", name, 1, path) != 0; };
 	g_christmas.enabled     = isFestive(L"enabled");
@@ -786,6 +928,9 @@ void Start(HMODULE self) {
 	g_itemGame    = d2::LoadItemApi(g_base);
 	g_hintGame    = d2::LoadHintApi(g_base);
 	g_tileGame    = d2::LoadTileApi(g_base);
+	g_statusGame  = d2::LoadStatusApi(g_base);
+	g_lootGame    = d2::LoadLootApi(g_base);
+	g_findLabelPlace = g_base + d2::GROUND_LABEL_CALL_TARGET;
 	for (const auto call : d2::WALL_DRAW_CALLS)
 		if (!PatchCall(call, OnDrawWall)) return Log("off: could not change the game in memory");
 	for (const auto call : d2::FADED_WALL_DRAW_CALLS)
@@ -793,7 +938,8 @@ void Start(HMODULE self) {
 	if (!PatchCall(d2::USE_FROM_BELT_CALL, OnUseFromBelt) || !PatchCall(d2::USE_FROM_BACKPACK_CALL, reinterpret_cast<void (*)()>(OnUseFromBackpack))
 		|| !PatchCall(d2::TILE_LOADED_CALL, reinterpret_cast<void (*)()>(OnTileLoaded)) || !PatchCall(d2::TILE_ICON_CALL, reinterpret_cast<void (*)()>(OnTileIcon))
 		|| !PatchCall(d2::PART_DRAW_CALL, OnDrawPart) || !PatchCall(d2::WORLD_PART_DRAW_CALLS[0], OnDrawWorldPart) || !PatchCall(d2::WORLD_PART_DRAW_CALLS[1], OnDrawWorldPart)
-		|| !PatchCall(d2::PANEL_DRAW_CALL, OnDrawPanels) || !PatchCall(d2::MENU_DRAW_CALL, OnDrawMenu) || !PatchCall(d2::DRAW_CALL, OnDraw) || !Patch(d2::PEEK_MESSAGE_IMPORT, &OnPeekMessage)) {
+		|| !PatchCall(d2::PANEL_DRAW_CALL, OnDrawPanels) || !PatchCall(d2::MENU_DRAW_CALL, OnDrawMenu) || !PatchCall(d2::GROUND_NAME_CALL, reinterpret_cast<void (*)()>(OnGroundName))
+		|| !PatchCall(d2::GROUND_LABEL_CALL, OnGroundLabel) || !PatchCall(d2::HOVERED_NAME_CALL, reinterpret_cast<void (*)()>(OnHoveredName)) || !PatchCall(d2::DRAW_CALL, OnDraw) || !Patch(d2::PEEK_MESSAGE_IMPORT, &OnPeekMessage)) {
 		Log("off: could not change the game in memory");
 		return;
 	}

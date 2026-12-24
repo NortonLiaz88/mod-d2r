@@ -1,7 +1,7 @@
 #pragma once
 // A menu over the game, with one tab for each group of settings. It works with the mouse and with the keyboard.
 // It knows nothing about the settings: each row brings the functions that read and change its value.
-#include "arrow.h"
+#include "map_icons.h"
 
 #include <functional>
 #include <string>
@@ -21,6 +21,7 @@ struct MenuRow {
 
 struct MenuTab {
 	std::wstring         title;
+	const char* const*   icon;  // with TAB_ICON rows, or null
 	std::vector<MenuRow> rows;
 };
 
@@ -107,7 +108,10 @@ public:
 		const int tabsTop = top + TITLE, tabsBottom = tabsTop + TAB_HEIGHT;
 		for (int i = 0; i < static_cast<int>(tabs.size()); ++i) {
 			const int x1 = left + i * TabWidth(), x2 = x1 + TabWidth();
-			centered(tabs[i].title, x1, x2, tabsBottom - 6, i == m_tab ? TEXT_GOLD : isOver(x1, tabsTop, x2, tabsBottom) ? TEXT_WHITE : TEXT_GRAY);
+			const bool over = isOver(x1, tabsTop, x2, tabsBottom);
+			centered(tabs[i].title, x1, x2, tabsBottom - 6, i == m_tab ? TEXT_GOLD : over ? TEXT_WHITE : TEXT_GRAY);
+			const int color = i == m_tab ? GOLD : over ? BORDER : GRAY, shade = i == m_tab ? 78 : over ? 217 : 200;
+			if (tabs[i].icon) DrawIcon(draw, { tabs[i].icon, TAB_ICON, color, shade }, (x1 + x2 - TAB_ICON) / 2, tabsTop);
 			if (i == m_tab) {
 				for (int line = 0; line < 2; ++line) draw.line(x1 + 8, tabsBottom - 2 + line, x2 - 8, tabsBottom - 2 + line, GOLD, 0xFF);
 			}
@@ -154,11 +158,11 @@ public:
 	}
 
 private:
-	static constexpr int WIDTH = 400, TITLE = 26, TAB_HEIGHT = 22, ROWS_TOP = TITLE + TAB_HEIGHT + 8, ROW = 21, MARGIN = 10;
-	static constexpr int LABEL_LEFT = 16, VALUE_LEFT = 262, VALUE_RIGHT = 388, BUTTON = 17;
-	static constexpr int GOLD = 108, GREEN = 132, BORDER = 32;
+	static constexpr int WIDTH = 500, TITLE = 26, TAB_HEIGHT = 40, ROWS_TOP = TITLE + TAB_HEIGHT + 8, ROW = 21, MARGIN = 10;
+	static constexpr int LABEL_LEFT = 16, VALUE_LEFT = 362, VALUE_RIGHT = 488, BUTTON = 17;
+	static constexpr int GOLD = 108, GREEN = 132, BORDER = 32, GRAY = 214;
 	static constexpr int MENU_FONT = 1;  // the one of the messages of the game
-	static constexpr int TEXT_GOLD = 4, TEXT_GRAY = 5;
+	static constexpr int TEXT_GRAY = 5;
 
 	bool  m_open = false;
 	int   m_tab = 0, m_row = 0;
