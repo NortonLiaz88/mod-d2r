@@ -7,6 +7,7 @@
 #include "game.h"
 #include "hats.h"
 #include "hints.h"
+#include "loot.h"
 #include "menu.h"
 #include "potions.h"
 #include "reveal.h"
@@ -15,6 +16,7 @@
 #include "targets.h"
 #include "tree_lights.h"
 
+#include <array>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
@@ -64,6 +66,11 @@ target_finder::TreeLights          g_treeLights;
 bool                               g_hatDrawn = false;
 d2::HintApi                        g_hintGame;
 d2::StatusApi                      g_statusGame;
+d2::LootApi                        g_lootGame;
+target_finder::LootSettings        g_loot;
+target_finder::LootWatch           g_lootWatch;
+DWORD                              g_lootTime  = 0;     // when the plugin looked for good items
+int                                g_hideLabel = 0;     // 1 leaves out the label that the game writes now
 target_finder::StatusSettings      g_status;
 std::vector<target_finder::Hint>   g_hints;
 target_finder::Menu                g_menu;
@@ -366,6 +373,62 @@ __attribute__((naked)) void OnDrawWorldPart() {
 	asm("popl %%eax\n\tpushl %%esi\n\tpushl %%eax\n\tjmp %P0" : : "i"(DrawWorldPart));
 }
 
+auto IsLootFiltered() -> bool { return g_lastLevel != 0 && *g_game.mode <= d2::LAST_OFFLINE_MODE; }
+
+// Writes the name of an item on the ground in the style of the filter. The buffer of the game has room for 128 characters.
+void WriteStyledName(const target_finder::Loot& loot, wchar_t* text) {
+	constexpr size_t MOST = 127;
+	const auto       name = target_finder::StyleName(g_loot, loot, text);
+	if (name.size() <= MOST) wmemcpy(text, name.c_str(), name.size() + 1);
+}
+
+// Game.exe calls this for each item on the ground while the player holds Alt.
+void __fastcall OnGroundName(d2::Unit* item, wchar_t* text, int size) {
+	g_lootGame.writeName(item, text, size);
+	g_hideLabel = 0;
+	if (!item || !text || !IsLootFiltered()) return;
+	const auto loot = target_finder::ReadLoot(g_itemGame, g_hintGame, g_lootGame, item);
+	g_hideLabel     = target_finder::IsHidden(g_loot, loot);
+	if (!g_hideLabel) WriteStyledName(loot, text);
+}
+
+// Then it looks for a free place for the label. Without one, it leaves the label out.
+uintptr_t g_findLabelPlace = 0;
+__attribute__((naked)) void OnGroundLabel() {
+	asm("cmpl $0, %0\n\tjne 1f\n\tjmp *%1\n1:\txorl %%eax, %%eax\n\tret $0x14" : : "m"(g_hideLabel), "m"(g_findLabelPlace));
+}
+
+// Game.exe calls this for the item under the mouse. This one is never hidden.
+void __fastcall OnHoveredName(d2::Unit* item, wchar_t* text, int size) {
+	if (!item || text || !IsLootFiltered()) return g_lootGame.writeName(item, text, size);
+	wchar_t name[256] {};
+	g_lootGame.writeName(item, name, std::size(name));
+	WriteStyledName(target_finder::ReadLoot(g_itemGame, g_hintGame, g_lootGame, item), name);
+	g_lootGame.drawLabel(name, *g_lootGame.labelX, *g_lootGame.labelY, 0, 1);
+}
+
+void WatchLoot(d2::Unit* player, uint32_t level) {
+	constexpr DWORD INTERVAL = 200;
+	constexpr int   SOUND    = 14;  // the one of a finished quest
+	const auto      now      = GetTickCount();
+	auto*           room     = g_game.getUnitRoom(player);
+	if (now - g_lootTime < INTERVAL || !room || !player->inventory || *g_game.mode > d2::LAST_OFFLINE_MODE) return;
+	g_lootTime = now;
+	bool sound = false;
+	for (const auto& drop : g_lootWatch.Update(g_loot, g_itemGame, g_hintGame, g_lootGame, g_draw, player, room, level)) {
+		constexpr struct {
+			const wchar_t* text;
+			int            color;
+		} KINDS[] = { { L"", 0 }, { L"Unique item: ", target_finder::TEXT_GOLD }, { L"Set item: ", COLOR_GREEN }, { L"Rune: ", target_finder::TEXT_ORANGE } };
+		const auto name = target_finder::ReadName(g_hintGame, drop.unit);
+		Log("good item: %ls", name.c_str());
+		if (!g_loot.notify) continue;
+		g_game.print((KINDS[drop.good].text + name).c_str(), KINDS[drop.good].color);
+		sound = true;
+	}
+	if (sound) g_lootGame.playSound(SOUND, nullptr, 0, 0, 0);
+}
+
 // Game.exe calls this to add the icon of a floor or wall tile to the automap.
 void __fastcall OnTileIcon(d2::AutomapCell* cell, d2::AutomapCell** tree) { target_finder::AddTileCell(g_game, cell, tree); }
 
@@ -381,6 +444,7 @@ void OnDraw() {
 		if (g_status.area) lines.push_back(target_finder::AreaText(g_game.getLevelRow(g_lastLevel), *g_hintGame.difficulty));
 		if (auto* player = g_game.getPlayer(); player && g_status.experience) lines.push_back(target_finder::ExperienceText(g_statusGame, g_itemGame, player));
 		target_finder::DrawStatus(g_draw, lines);
+		if (g_loot.marks) g_lootWatch.DrawMarks(g_draw, g_lastLevel);
 	}
 	if (g_following) {
 		auto*       player = g_game.getPlayer();
@@ -468,6 +532,7 @@ void OnMainLoop() {
 		if (!player) {  // the game ended; without a room, the player is only between two areas
 			g_destination = 0;
 			g_potions.Forget();
+			g_lootWatch.Forget();
 			g_menu.Close();
 		}
 		g_waiting   = false;
@@ -524,6 +589,7 @@ void OnMainLoop() {
 	}
 	if (sort) SortBackpack(player);
 	OrganizePotions(player, *level);
+	WatchLoot(player, level->number);
 	if (IsPressed(g_menuKey, active)) {
 		if (*g_game.mode <= d2::LAST_OFFLINE_MODE) g_menu.Toggle();
 		else g_game.print(L"Target Finder works only in single player.", COLOR_RED);
@@ -558,6 +624,8 @@ void ChangeKey(Key& key, const wchar_t* section, int direction) {
 
 constexpr const wchar_t* COLUMN_WORDS[] = { L"life", L"mana", L"rejuvenation", L"any" };  // as in the settings file
 
+constexpr std::array<const wchar_t*, target_finder::HIDDEN_LOOT> HIDDEN_WORDS = { L"Nothing", L"Junk", L"+ Plain", L"+ Magic" };
+
 void BuildMenu() {
 	using target_finder::MenuRow;
 	using Text     = std::wstring;
@@ -578,6 +646,11 @@ void BuildMenu() {
 	const auto note   = [](const wchar_t* label) { return MenuRow { MenuRow::Note, label, {}, {}, {}, {} }; };
 	const auto key    = [](const wchar_t* label, Key& key, const wchar_t* section) {
 		return MenuRow { MenuRow::Value, label, [&key, section](int direction) { ChangeKey(key, section, direction); }, {}, [&key] { return KeyName(key); }, {} };
+	};
+	const auto choice = [](const wchar_t* label, int& setting, const std::array<const wchar_t*, target_finder::HIDDEN_LOOT>& words, const wchar_t* section, const wchar_t* name) {
+		const int  count  = static_cast<int>(words.size());
+		const auto change = [&setting, count, section, name](int direction) { Save(section, name, setting = (setting + direction + count) % count); };
+		return MenuRow { MenuRow::Value, label, change, {}, [&setting, &words]() -> Text { return words[setting]; }, {} };
 	};
 	auto&      potions     = g_potions.settings;
 	const auto organizes   = [] { return g_potions.settings.enabled; };
@@ -627,6 +700,18 @@ void BuildMenu() {
 				button(L"Organize the backpack now", [] {
 					if (auto* player = g_game.getPlayer(); player && player->inventory) SortBackpack(player);
 				}),
+			} },
+		{ L"Loot",
+			{
+				option(L"Colors of runes, gems and potions", g_loot.colors, L"loot", L"colors"),
+				option(L"Sockets and ethereal in the name", g_loot.details, L"loot", L"details"),
+				option(L"Item level in the name", g_loot.levels, L"loot", L"levels"),
+				choice(L"Hide on the ground", g_loot.hidden, HIDDEN_WORDS, L"loot", L"hide"),
+				number(L"Hide gold piles under", g_loot.gold, 5000, 50, L"", L"loot", L"gold", {}),
+				option(L"Message and sound for good drops", g_loot.notify, L"loot", L"notify"),
+				option(L"Good drops on the automap", g_loot.marks, L"loot", L"marks"),
+				number(L"Good runes from number", g_loot.rune, 33, 1, L"", L"loot", L"rune", {}),
+				note(L"Good drops: unique and set items, and these runes"),
 			} },
 		{ L"Interface",
 			{
@@ -724,6 +809,16 @@ void ReadSettings() {
 
 	g_hintsOn        = GetPrivateProfileIntW(L"hints", L"enabled", 0, path) != 0;
 
+	const auto loot = [&](const wchar_t* name, int fallback, int most) { return std::clamp(static_cast<int>(GetPrivateProfileIntW(L"loot", name, fallback, path)), 0, most); };
+	g_loot.colors   = loot(L"colors", g_loot.colors, 1) != 0;
+	g_loot.details  = loot(L"details", g_loot.details, 1) != 0;
+	g_loot.levels   = loot(L"levels", g_loot.levels, 1) != 0;
+	g_loot.hidden   = loot(L"hide", g_loot.hidden, target_finder::HIDDEN_LOOT - 1);
+	g_loot.gold     = loot(L"gold", g_loot.gold, 5000);
+	g_loot.notify   = loot(L"notify", g_loot.notify, 1) != 0;
+	g_loot.marks    = loot(L"marks", g_loot.marks, 1) != 0;
+	g_loot.rune     = loot(L"rune", g_loot.rune, 33);
+
 	const auto isShown  = [&](const wchar_t* name) { return GetPrivateProfileIntW(L"interface", name, 1, path) != 0; };
 	g_status.numbers    = isShown(L"numbers");
 	g_status.area       = isShown(L"area");
@@ -815,6 +910,8 @@ void Start(HMODULE self) {
 	g_hintGame    = d2::LoadHintApi(g_base);
 	g_tileGame    = d2::LoadTileApi(g_base);
 	g_statusGame  = d2::LoadStatusApi(g_base);
+	g_lootGame    = d2::LoadLootApi(g_base);
+	g_findLabelPlace = g_base + d2::GROUND_LABEL_CALL_TARGET;
 	for (const auto call : d2::WALL_DRAW_CALLS)
 		if (!PatchCall(call, OnDrawWall)) return Log("off: could not change the game in memory");
 	for (const auto call : d2::FADED_WALL_DRAW_CALLS)
@@ -822,7 +919,8 @@ void Start(HMODULE self) {
 	if (!PatchCall(d2::USE_FROM_BELT_CALL, OnUseFromBelt) || !PatchCall(d2::USE_FROM_BACKPACK_CALL, reinterpret_cast<void (*)()>(OnUseFromBackpack))
 		|| !PatchCall(d2::TILE_LOADED_CALL, reinterpret_cast<void (*)()>(OnTileLoaded)) || !PatchCall(d2::TILE_ICON_CALL, reinterpret_cast<void (*)()>(OnTileIcon))
 		|| !PatchCall(d2::PART_DRAW_CALL, OnDrawPart) || !PatchCall(d2::WORLD_PART_DRAW_CALLS[0], OnDrawWorldPart) || !PatchCall(d2::WORLD_PART_DRAW_CALLS[1], OnDrawWorldPart)
-		|| !PatchCall(d2::PANEL_DRAW_CALL, OnDrawPanels) || !PatchCall(d2::MENU_DRAW_CALL, OnDrawMenu) || !PatchCall(d2::DRAW_CALL, OnDraw) || !Patch(d2::PEEK_MESSAGE_IMPORT, &OnPeekMessage)) {
+		|| !PatchCall(d2::PANEL_DRAW_CALL, OnDrawPanels) || !PatchCall(d2::MENU_DRAW_CALL, OnDrawMenu) || !PatchCall(d2::GROUND_NAME_CALL, reinterpret_cast<void (*)()>(OnGroundName))
+		|| !PatchCall(d2::GROUND_LABEL_CALL, OnGroundLabel) || !PatchCall(d2::HOVERED_NAME_CALL, reinterpret_cast<void (*)()>(OnHoveredName)) || !PatchCall(d2::DRAW_CALL, OnDraw) || !Patch(d2::PEEK_MESSAGE_IMPORT, &OnPeekMessage)) {
 		Log("off: could not change the game in memory");
 		return;
 	}

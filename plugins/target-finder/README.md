@@ -6,10 +6,11 @@ It reveals the whole automap of the area where you are, with its exits, waypoint
 It also lets you pick a target in that area, or an important area of the act, and follow an arrow to it.
 It organizes your potions: it fills the belt, picks up the ones you need, and does not let you waste them.
 It also picks up gold, organizes the backpack, and says which items to wear, put in the cube, keep or sell.
+It gives the items on the ground clearer names, hides the ones without value, and tells you when a good one drops.
 A Christmas theme brings snow, lights and Santa hats. A menu inside the game turns each of these on or off.
 
 Revealing the map, the arrow, the routes to other areas, the way on foot, the potions, the gold, the backpack and the
-item hints work in the running game. The Santa hats work there too, also with a Glide wrapper (`-3dfx`). The marked points, the lights on the trees, the menu and the lines of status pass their tests with a fake game, but have
+item hints work in the running game. The Santa hats work there too, also with a Glide wrapper (`-3dfx`). The marked points, the lights on the trees, the loot filter, the menu and the lines of status pass their tests with a fake game, but have
 not been tested in a running game yet. The same goes for the icons of waypoints that the parchment map used to hide.
 
 ## Install
@@ -49,7 +50,7 @@ open during the game, so Canyon of the Magi and the temple of Nihlathak are not 
 
 ### Menu
 
-F12 opens a menu over the game, with the tabs Map, Potions, Items, Interface, Christmas and Keys. Each change works at once, and the
+F12 opens a menu over the game, with the tabs Map, Potions, Items, Loot, Interface, Christmas and Keys. Each change works at once, and the
 plugin saves it in `target-finder.ini`. The game goes on behind the menu, so open it in a safe place.
 
 Use the mouse, or the keyboard: Tab changes the tab, the arrows choose a row and change its value, Enter or Space presses it,
@@ -106,6 +107,27 @@ hints: it does not move or sell any item.
 The plugin compares items by their defense or damage and by a sum of their attributes, so it does not know your build.
 It compares a weapon only with one of the same kind. Potions, scrolls, keys and quest items have no frame.
 
+### Loot
+
+The names of the items on the ground change while you hold Alt, and under the mouse:
+
+- **Colors:** runes are orange, gems dark green, life potions red, mana potions blue and rejuvenation potions purple.
+- **Details:** `[ethereal, 4 sockets]` after the name, and the number of a rune. The level of the item is off at first.
+- **Good drops** have stars around the name, a message, a sound and a diamond on the automap. They are unique items, set
+  items, and runes from Ral (8) on. An item that you drop yourself has no message.
+
+`Hide on the ground` leaves names out while you hold Alt. Each step also hides the ones of the steps before:
+
+| Step | Hidden |
+| --- | --- |
+| Junk (at first) | Inferior weapons and armor, and potions for throwing, stamina, poison and cold |
+| + Plain | Normal and superior weapons and armor without sockets, arrows, bolts, keys, tomes and scrolls |
+| + Magic | Magic weapons and armor |
+
+Items with sockets, ethereal items, rings, amulets, charms, jewels, runes, gems, other potions, quest items, and set, rare,
+unique and crafted items always show. You can also hide small piles of gold. A hidden item is still there: its name appears when the
+mouse is over it, and you can pick it up. The filter only changes what the screen shows, and never moves an item.
+
 ### Interface
 
 The left end of the screen shows the name and the monster level of the area, and how much experience is left to the next level.
@@ -144,6 +166,9 @@ Windows, and changes no file of the game. In memory, it replaces the pointer to 
 each turn of the main loop, three calls in the function that draws a frame, to draw the arrow under the game's panels, and the
 item hints and the menu over them, and two calls made just before the game uses an item, to keep the potions that you do not need.
 
+For the loot, three calls change: the two that write the name of an item on the ground, and the one that finds a place for a
+label. For a hidden item, the last one answers that there is no place, and the game leaves that label out by itself.
+
 The main loop looks at each message of Windows before it takes it. While the menu is open, the plugin removes the clicks and
 keys that are for the menu at that point, so the game never sees them.
 
@@ -167,6 +192,8 @@ It turns itself off if `Game.exe` is not version 1.14d, and it does nothing in a
 
 The addresses in `src/game.h` were checked in the disassembly of `Game.exe` 1.14.3.71.
 Most were first found in [d2bs](https://github.com/noah-/d2bs/blob/master/D2Ptrs.h).
+
+The idea of the loot filter comes from [d2lootfilter](https://github.com/dschu012/d2lootfilter). The code here is new.
 
 ## Build
 

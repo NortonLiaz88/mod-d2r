@@ -154,11 +154,11 @@ public:
 	}
 
 private:
-	static constexpr int WIDTH = 460, TITLE = 26, TAB_HEIGHT = 22, ROWS_TOP = TITLE + TAB_HEIGHT + 8, ROW = 21, MARGIN = 10;
-	static constexpr int LABEL_LEFT = 16, VALUE_LEFT = 322, VALUE_RIGHT = 448, BUTTON = 17;
+	static constexpr int WIDTH = 500, TITLE = 26, TAB_HEIGHT = 22, ROWS_TOP = TITLE + TAB_HEIGHT + 8, ROW = 21, MARGIN = 10;
+	static constexpr int LABEL_LEFT = 16, VALUE_LEFT = 362, VALUE_RIGHT = 488, BUTTON = 17;
 	static constexpr int GOLD = 108, GREEN = 132, BORDER = 32;
 	static constexpr int MENU_FONT = 1;  // the one of the messages of the game
-	static constexpr int TEXT_GOLD = 4, TEXT_GRAY = 5;
+	static constexpr int TEXT_GRAY = 5;
 
 	bool  m_open = false;
 	int   m_tab = 0, m_row = 0;

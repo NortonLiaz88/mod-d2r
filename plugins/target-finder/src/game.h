@@ -154,7 +154,7 @@ constexpr size_t SUPER_UNIQUES = 0xAD4, SUPER_UNIQUE_COUNT = 0xADC, SUPER_UNIQUE
 constexpr uint32_t UNIT_MONSTER = 1, UNIT_ITEM = 4;  // townspeople and mercenaries are monsters too
 constexpr uint32_t MONSTER_DYING = 0, MONSTER_DEAD = 12;  // modes of a monster
 constexpr int      ALIGNMENT_GOOD = 2;                     // the mercenary and the summoned creatures
-constexpr uint32_t ITEM_STORED = 0, ITEM_ON_GROUND = 3;  // modes of an item
+constexpr uint32_t ITEM_STORED = 0, ITEM_ON_GROUND = 3, ITEM_FALLING = 5;  // modes of an item
 constexpr uint8_t  PAGE_BACKPACK    = 0;
 constexpr int      BACKPACK_GRID    = 2;  // in Inventory::grids
 constexpr int      BELT_SLOTS = 16, BELT_COLUMNS = 4;
@@ -381,6 +381,15 @@ struct StatusApi {
 	int *lifeNumbers, *manaNumbers;  // 1 shows them at any moment, and 0 only under the mouse; a click on the globe changes it
 };
 
+// What the loot filter uses, besides ItemApi and HintApi.
+struct LootApi {
+	int(__stdcall* getItemLevel)(Unit*);
+	void(__fastcall* writeName)(Unit*, wchar_t* text, int size);  // of an item on the ground; without a text, draws it at the mouse
+	void(__fastcall* drawLabel)(const wchar_t* text, int x, int y, int color, int center);
+	int(__fastcall* playSound)(int sound, Unit*, int, int, int);
+	const int *labelX, *labelY;  // where writeName draws
+};
+
 // What the item hints use, besides ItemApi.
 struct HintApi {
 	uint32_t(__stdcall* getQuality)(Unit*);
@@ -460,6 +469,13 @@ constexpr Check CHECKS[] = {
 	{ 0x22B400, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x08, 0x85, 0xC0, 0x75, 0x1F, 0x68, 0x7D } },
 	{ 0x04DCD0, { 0xA0, 0x0C, 0x06, 0x7A, 0x00, 0xC3, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC } },
 	{ 0x057037, { 0xE8, 0x34, 0xC4, 0xFF, 0xFF, 0x39, 0x1D, 0xD0, 0x27, 0x7A, 0x00, 0x74 } },
+	{ 0x0C0A20, { 0xE8, 0xAB, 0x1D, 0xF9, 0xFF, 0x8D, 0x45, 0xE8, 0x50, 0x8D, 0x55, 0xD8 } },
+	{ 0x0C0A77, { 0xE8, 0xC4, 0xFB, 0xFF, 0xFF, 0x85, 0xC0, 0x75, 0x0C, 0x83, 0xC6, 0x01 } },
+	{ 0x055081, { 0xE8, 0x4A, 0xD7, 0xFF, 0xFF, 0x5F, 0x5B, 0x5E, 0x8B, 0xE5, 0x5D, 0xC3 } },
+	{ 0x2281E0, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x08, 0x85, 0xC0, 0x74, 0x20, 0x83, 0x38 } },
+	{ 0x102280, { 0x55, 0x8B, 0xEC, 0x56, 0x8B, 0xF1, 0x85, 0xF6, 0x57, 0x8B, 0xFA, 0x74 } },
+	{ 0x0B9A00, { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x18, 0x83, 0x3D, 0x5C, 0x54, 0x7C, 0x00 } },
+	{ 0x0527D0, { 0x55, 0x8B, 0xEC, 0x81, 0xEC, 0x2C, 0x02, 0x00, 0x00, 0x83, 0x2D, 0x58 } },
 	{ 0x211800, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x08, 0x85, 0xC0, 0x7C, 0x05, 0x83, 0xF8 } },
 	{ 0x211830, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x08, 0x85, 0xC0, 0x7C, 0x05, 0x83, 0xF8 } },
 	{ 0x098146, { 0x39, 0x05, 0xDC, 0xEF, 0x7B, 0x00, 0xB9, 0x32, 0x00, 0x00, 0x00, 0x8D } },
@@ -501,6 +517,10 @@ constexpr uint32_t PANEL_DRAW_CALL        = 0x057037;  // a call made in each fr
 constexpr uint32_t PANEL_DRAW_CALL_TARGET = 0x053470;
 constexpr uint32_t MENU_DRAW_CALL         = 0x057104;  // a call made in each frame after the panels, before the mouse pointer
 constexpr uint32_t MENU_DRAW_CALL_TARGET  = 0x098120;
+constexpr uint32_t GROUND_NAME_CALL       = 0x0C0A20;  // the call of writeName for one label, while the player holds Alt
+constexpr uint32_t GROUND_LABEL_CALL      = 0x0C0A77;  // the call that finds a free place for that label; 0 leaves the label out
+constexpr uint32_t GROUND_LABEL_CALL_TARGET = 0x0C0640;
+constexpr uint32_t HOVERED_NAME_CALL      = 0x055081;  // the call of writeName for the item under the mouse
 constexpr uint32_t TILE_ICON_CALL         = 0x057E00;  // the call of addCell for the icon of a floor or wall tile
 constexpr uint32_t PART_DRAW_CALL         = 0x0713EB;  // the call that draws one part of a unit, with the unit in esi
 constexpr uint32_t PART_DRAW_CALL_TARGET  = 0x0F6480;
@@ -606,6 +626,18 @@ inline auto LoadHintApi(uintptr_t base) -> HintApi {
 	at(api.box, 0x0F6300);
 	at(api.difficulty, 0x3A060C);
 	at(api.backpack, 0x3BCB88);
+	return api;
+}
+
+inline auto LoadLootApi(uintptr_t base) -> LootApi {
+	const auto at = [base]<typename T>(T& target, uint32_t offset) { target = reinterpret_cast<T>(base + offset); };
+	LootApi    api {};
+	at(api.getItemLevel, 0x2281E0);
+	at(api.writeName, 0x0527D0);
+	at(api.drawLabel, 0x102280);
+	at(api.playSound, 0x0B9A00);
+	at(api.labelX, 0x30F854);
+	at(api.labelY, 0x30F858);
 	return api;
 }
 

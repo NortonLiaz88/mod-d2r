@@ -94,6 +94,19 @@ inline auto GetRecipes() -> const std::vector<Recipe>& {
 	return recipes;
 }
 
+// The name in one line, without the codes for its colors.
+inline auto ReadName(const d2::HintApi& game, d2::Unit* unit) -> std::wstring {
+	wchar_t text[256] {};
+	game.getName(unit, text, 128);
+	text[std::size(text) - 1] = 0;
+	std::wstring name;
+	for (const wchar_t* c = text; *c; ++c) {
+		if (*c == 0xFF && c[1] && c[2]) c += 2;
+		else name += *c == L'\n' ? L' ' : *c;
+	}
+	return name;
+}
+
 inline auto ReadItem(const d2::ItemApi& items, const d2::HintApi& game, d2::Unit* player, d2::Unit* unit) -> ItemInfo {
 	ItemInfo   info;
 	const auto is = [&](int type) { return game.isType(unit, type) != 0; };
@@ -111,14 +124,7 @@ inline auto ReadItem(const d2::ItemApi& items, const d2::HintApi& game, d2::Unit
 	info.charm    = is(TYPE_CHARM);
 	const auto* row = game.getItemRow(unit->row);
 	info.quest      = is(TYPE_QUEST) || (row && row[ROW_QUEST_FIELD] != 0);
-
-	wchar_t text[256] {};
-	game.getName(unit, text, 128);
-	text[std::size(text) - 1] = 0;
-	for (const wchar_t* c = text; *c; ++c) {
-		if (*c == 0xFF && c[1] && c[2]) c += 2;  // the color of the text
-		else info.name += *c == L'\n' ? L' ' : *c;
-	}
+	info.name       = ReadName(game, unit);
 
 	uint8_t first = 0, second = 0;
 	game.getBodyPlaces(unit, &first, &second);

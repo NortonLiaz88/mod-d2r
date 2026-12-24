@@ -35,6 +35,7 @@ constexpr int COLOR_BY_KIND[] = { 155, 111, 153, 101, 129, 32 };  // palette col
 constexpr int OUTLINE         = 172;
 constexpr int FONT            = 6;
 constexpr int TEXT_WHITE      = 0;
+constexpr int TEXT_GOLD       = 4;
 constexpr int LINE_HEIGHT     = 14;
 constexpr int RADIUS_X = 120, RADIUS_Y = 75;  // the arrow moves on this ellipse around the character
 constexpr int CHARACTER_HEIGHT = 40;          // half of the character, so that the ellipse is around its middle
