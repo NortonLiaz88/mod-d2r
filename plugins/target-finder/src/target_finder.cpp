@@ -195,6 +195,8 @@ void MarkPoint(d2::Unit* player, const d2::Level& level) {
 	Follow(target);
 }
 
+auto IsHeld(int code) -> bool { return (GetAsyncKeyState(code) & 0x8000) != 0; }
+
 // "Life 8/10  Mana 10/10  Rejuvenation 2/4", above the life of the character.
 void DrawPotions() {
 	constexpr struct {
@@ -216,10 +218,11 @@ void DrawPotions() {
 void OrganizePotions(d2::Unit* player, const d2::Level& level) {
 	using Kind = target_finder::PotionAction;
 	if (*g_game.mode > d2::LAST_OFFLINE_MODE) return;
-	const auto action = g_potions.Update(g_potionGame, player, g_game.getUnitRoom(player), level.number, GetTickCount());
+	const bool mousePressed = IsHeld(VK_LBUTTON) || IsHeld(VK_RBUTTON);
+	const auto action       = g_potions.Update(g_potionGame, player, g_game.getUnitRoom(player), level.number, mousePressed, GetTickCount());
 	if (action.kind == Kind::None) return;
-	const char* name = action.kind == Kind::MoveToBelt ? "to the belt" : action.kind == Kind::PickUp ? "picked up" : "not moved";
-	Log("potion %.3s %u %s (life %d, mana %d, rejuvenation %d)", reinterpret_cast<const char*>(&action.code), action.id, name,
+	constexpr const char* NAMES[] = { "", "to the belt", "pick up", "hold", "place", "not moved" };
+	Log("potion %.3s %u %s (life %d, mana %d, rejuvenation %d)", reinterpret_cast<const char*>(&action.code), action.id, NAMES[action.kind],
 		g_potions.Count(target_finder::Life), g_potions.Count(target_finder::Mana), g_potions.Count(target_finder::Rejuvenation));
 }
 
@@ -256,8 +259,6 @@ void OnDraw() {
 	}
 	g_nextDrawing();
 }
-
-auto IsHeld(int code) -> bool { return (GetAsyncKeyState(code) & 0x8000) != 0; }
 
 auto IsPressed(Key& key, bool active) -> bool {
 	const bool down    = active && IsHeld(key.code);
@@ -360,6 +361,18 @@ void ReadSettings() {
 	potions.wanted[target_finder::Life]         = read(L"life", potions.wanted[target_finder::Life]);
 	potions.wanted[target_finder::Mana]         = read(L"mana", potions.wanted[target_finder::Mana]);
 	potions.wanted[target_finder::Rejuvenation] = read(L"rejuvenation", potions.wanted[target_finder::Rejuvenation]);
+	// One word for each column: life, mana, rejuvenation or any.
+	wchar_t text[128], words[d2::BELT_COLUMNS][16] {};
+	GetPrivateProfileStringW(L"potions", L"columns", L"", text, std::size(text), path);
+	if (swscanf(text, L"%15ls %15ls %15ls %15ls", words[0], words[1], words[2], words[3]) == d2::BELT_COLUMNS) {
+		for (int i = 0; i < d2::BELT_COLUMNS; ++i) {
+			auto& column = potions.columns[i];
+			if (_wcsicmp(words[i], L"life") == 0) column = target_finder::Life;
+			else if (_wcsicmp(words[i], L"mana") == 0) column = target_finder::Mana;
+			else if (_wcsicmp(words[i], L"rejuvenation") == 0) column = target_finder::Rejuvenation;
+			else column.reset();
+		}
+	}
 	potions.fullPercent                         = read(L"full", potions.fullPercent);
 }
 

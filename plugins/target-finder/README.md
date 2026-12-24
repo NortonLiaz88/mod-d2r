@@ -6,8 +6,9 @@ It reveals the whole automap of the area where you are, with its exits, waypoint
 It also lets you pick a target in that area, or an important area of the act, and follow an arrow to it.
 And it organizes your potions: it fills the belt, picks up the ones you need, and does not let you waste them.
 
-Revealing the map, the arrow, the routes to other areas and the way on foot work in the running game. The marked points
-and the potion organizer pass their tests with a fake game, but have not been tested in a running game yet.
+Revealing the map, the arrow, the routes to other areas, the way on foot and the potion organizer work in the running game.
+The marked points and the potion type of each belt column pass their tests with a fake game, but have not been tested in a
+running game yet.
 
 ## Install
 
@@ -45,18 +46,22 @@ open during the game, so Canyon of the Magi and the temple of Nihlathak are not 
 The screen shows how many potions you carry, above your life, for example `Life 8/10  Mana 10/10  Rejuvenation 2/4`.
 The organizer never drinks for you. It does three things:
 
-- **Fills the belt** with the potions of the backpack, the weakest first. An empty column waits for the type it had before.
+- **Fills the belt** with the potions of the backpack, the weakest first. The first two columns are for life and the last
+  two for mana. A potion in the wrong column goes to the right one, or to the backpack.
 - **Picks up potions** that are very close to you, until you carry the number in `target-finder.ini`. It takes the strongest
   first, and leaves the ones that you dropped. It does not pick up in towns.
 - **Keeps a potion that you do not need.** With 95% of your life or more, the key of a life potion does nothing. The same
   goes for mana. A rejuvenation potion is kept only when both are full. Potions for the mercenary are never stopped.
 
 It waits while you hold an item, or while the inventory, the stash, a shop, a conversation or the menu is open.
-The game picks the column for a potion from the ground, so it can use an empty column of another type.
+The game picks the column for a potion from the ground, and the organizer corrects it right after. For that, the potion
+passes through the cursor for a moment, so it waits until you release the mouse buttons.
+Rejuvenation potions have no column, so they stay in the backpack. The line `columns` in `target-finder.ini` changes this.
+Scrolls and other items in the belt stay where they are, and no potion goes to their column.
 
 ### Settings
 
-`target-finder.ini` changes the keys and the number of potions, turns off the marks, or reveals each area when you enter it.
+`target-finder.ini` changes the keys, the columns and the number of potions, turns off the marks, or reveals each area when you enter it.
 
 If something goes wrong, `target-finder.log`, in the same folder, says what happened.
 

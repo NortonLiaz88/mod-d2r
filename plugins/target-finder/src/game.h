@@ -159,6 +159,12 @@ constexpr int      BELT_SLOTS = 16, BELT_COLUMNS = 4;
 constexpr int      STAT_LIFE = 6, STAT_MANA = 8;
 constexpr uint32_t COMMAND_PICK_UP     = 0x16;  // unit type, unit id, 0 for the belt or backpack
 constexpr uint32_t COMMAND_MOVE_TO_BELT = 0x63;  // unit id
+constexpr uint32_t COMMAND_HOLD_FROM_BELT     = 0x24;  // unit id; the item goes to the cursor
+constexpr uint32_t COMMAND_HOLD_FROM_BACKPACK = 0x19;  // unit id
+constexpr uint32_t COMMAND_PLACE_IN_BELT      = 0x23;  // unit id, slot
+constexpr uint32_t COMMAND_PLACE_IN_BACKPACK  = 0x18;  // unit id, column, row, page
+constexpr int      BODY_BELT      = 8;  // the place of the worn belt
+constexpr uint32_t NO_BELT        = 2;  // the row of belts.txt for a character without a belt
 constexpr uint32_t BLOCKS_PICKING_UP = 0x804;  // the flags of Collision that the game tests before it picks up an item
 constexpr int      PICK_UP_DISTANCE  = 4;      // in subtiles; from farther away, the game makes the character walk
 // Panels that are open when their value is not 0: inventory, conversation, menu, shop, waypoint, trade, stash and cube.
@@ -199,6 +205,14 @@ struct DrawApi {
 	RECT* automapArea;
 };
 
+struct BeltRow {  // a row of belts.txt
+	uint32_t unknown0;
+	uint8_t  slotCount;
+	uint8_t  unknown5[259];
+};
+
+static_assert(sizeof(BeltRow) == 0x108);
+
 // What the potion organizer uses.
 struct PotionApi {
 	Unit*(__stdcall* getCursorItem)(Inventory*);
@@ -217,6 +231,11 @@ struct PotionApi {
 	void(__fastcall* sendId)(uint32_t command, uint32_t id);
 	void(__fastcall* sendUnit)(uint32_t command, uint32_t type, uint32_t id, uint32_t option);
 	const uint32_t* panels;
+	void(__fastcall* sendIdAndSlot)(uint32_t command, uint32_t id, uint32_t slot);
+	void(__fastcall* sendIdAndPlace)(uint32_t command, uint32_t id, uint32_t x, uint32_t y, uint32_t page);
+	Unit*(__stdcall* getWornItem)(Inventory*, int place);
+	uint32_t(__stdcall* getBeltType)(Unit*);  // the row of belts.txt for a belt
+	void(__stdcall* getBeltRow)(uint32_t type, int wideScreen, BeltRow* row);
 };
 
 // The first bytes of each function. If they differ, this is another version of the game.
@@ -263,6 +282,11 @@ constexpr Check CHECKS[] = {
 	{ 0x0C2240, { 0x6A, 0x02, 0x51, 0xE8, 0x18, 0x35, 0x16, 0x00, 0x85, 0xC0, 0x74, 0x06 } },
 	{ 0x078680, { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x08, 0x57, 0x8D, 0x45, 0xF8, 0x50, 0xBF } },
 	{ 0x0786D0, { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x10, 0x8B, 0x45, 0x08, 0x57, 0x89, 0x55 } },
+	{ 0x0786A0, { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x0C, 0x8B, 0x45, 0x08, 0x57, 0x88, 0x4D } },
+	{ 0x078700, { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x14, 0x8B, 0x45, 0x08, 0x57, 0x89, 0x45 } },
+	{ 0x23BDE0, { 0x55, 0x8B, 0xEC, 0x57, 0x8B, 0x7D, 0x08, 0x85, 0xFF, 0x75, 0x07, 0x33 } },
+	{ 0x221ED0, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x08, 0x85, 0xC0, 0x74, 0x05, 0x83, 0x38 } },
+	{ 0x260CB0, { 0x55, 0x8B, 0xEC, 0x8B, 0x4D, 0x08, 0x8B, 0x15, 0xF8, 0xD4, 0x96, 0x00 } },
 	{ 0x098B3B, { 0xE8, 0x00, 0x97, 0x02, 0x00, 0x85, 0xC0, 0x0F, 0x85, 0xAC, 0x00, 0x00 } },
 	{ 0x0878AE, { 0xE8, 0x8D, 0xA9, 0x03, 0x00, 0x85, 0xC0, 0x0F, 0x85, 0xBB, 0x00, 0x00 } },
 };
@@ -338,6 +362,11 @@ inline auto LoadPotionApi(uintptr_t base) -> PotionApi {
 	at(api.sendId, 0x078680);
 	at(api.sendUnit, 0x0786D0);
 	at(api.panels, 0x3A27C0);
+	at(api.sendIdAndSlot, 0x0786A0);
+	at(api.sendIdAndPlace, 0x078700);
+	at(api.getWornItem, 0x23BDE0);
+	at(api.getBeltType, 0x221ED0);
+	at(api.getBeltRow, 0x260CB0);
 	return api;
 }
 
