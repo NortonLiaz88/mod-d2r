@@ -3,12 +3,16 @@
 // and one call, so that it draws once in each frame.
 #include "arrow.h"
 #include "backpack.h"
+#include "christmas.h"
 #include "game.h"
+#include "hats.h"
 #include "hints.h"
+#include "menu.h"
 #include "potions.h"
 #include "reveal.h"
 #include "routes.h"
 #include "targets.h"
+#include "tree_lights.h"
 
 #include <cstdarg>
 #include <cstdio>
@@ -29,7 +33,7 @@ d2::Api     g_game;
 d2::DrawApi g_draw;
 uintptr_t   g_base    = 0;
 bool        g_greeted = false;
-Key         g_revealKey { VK_F11 }, g_targetKey { VK_F9 }, g_markKey { VK_MBUTTON }, g_hintKey { VK_F10 };
+Key         g_revealKey { VK_F11 }, g_targetKey { VK_F9 }, g_markKey { VK_MBUTTON }, g_hintKey { VK_F10 }, g_menuKey { VK_F12 };
 bool        g_marks     = true;
 bool        g_waiting   = false;  // the key was pressed, but the area is not ready
 DWORD       g_waitEnd   = 0;
@@ -52,8 +56,15 @@ DWORD                              g_routeStart   = 0;
 d2::ItemApi                      g_itemGame;
 target_finder::PotionOrganizer     g_potions;
 target_finder::BackpackSorter      g_sorter;
+d2::TileApi                        g_tileGame;
+target_finder::ChristmasTheme      g_christmas;
+target_finder::ChristmasMonsters   g_monsters;
+target_finder::TreeLights          g_treeLights;
+bool                               g_hatDrawn = false;
 d2::HintApi                        g_hintGame;
 std::vector<target_finder::Hint>   g_hints;
+target_finder::Menu                g_menu;
+WPARAM                             g_menuTook  = 0;  // the key that the menu used last, until it is up
 bool                               g_hintsOn   = false;
 DWORD                              g_hintsTime = 0;  // when they were read
 DWORD                              g_potionMessage = 0;  // when the last message about a potion was printed
@@ -101,7 +112,7 @@ void Reveal() {
 		g_game.print(L"Target Finder works only in single player.", COLOR_RED);
 		return;
 	}
-	Log("revealed area %u: %d rooms, %d objects", result.level, result.rooms, result.objects);
+	Log("revealed area %u: %d rooms, %d objects, %d waypoint tiles", result.level, result.rooms, result.objects, result.waypointTiles);
 	g_game.print(L"Map revealed.", COLOR_GREEN);
 }
 
@@ -189,13 +200,8 @@ void SelectNextDestination(d2::Unit* player, const d2::Level& level) {
 
 // Marks the point of the automap under the mouse.
 void MarkPoint(d2::Unit* player, const d2::Level& level) {
-	const HWND window = GetForegroundWindow();
-	POINT      mouse;
-	RECT       client;
 	if (*g_draw.automapOn == 0 || *g_draw.automapScale <= 0) return;
-	if (!GetCursorPos(&mouse) || !ScreenToClient(window, &mouse) || !GetClientRect(window, &client) || !PtInRect(&client, mouse)) return;
-	const auto point = target_finder::AutomapToWorld(
-		g_draw, { static_cast<int>(mouse.x * *g_draw.screenWidth / client.right), static_cast<int>(mouse.y * *g_draw.screenHeight / client.bottom) });
+	const auto point = target_finder::AutomapToWorld(g_draw, { *g_draw.mouseX, *g_draw.mouseY });
 	target_finder::Target target { target_finder::Target::Mark, point.x, point.y, 0, L"Mark" };
 	g_destination = 0;
 	g_choosing    = false;
@@ -281,8 +287,91 @@ __attribute__((naked)) void OnUseFromBelt() {
 	asm("movl %%ebx, %%edx\n\tjmp %P0" : : "i"(OnUseItem));
 }
 
+// Game.exe calls this when it has just read the pixels of a tile.
+void __stdcall OnTileLoaded(d2::Tile* tile) {
+	g_tileGame.finishTile(tile);
+	g_christmas.OnTileLoaded(g_tileGame, tile);
+	g_treeLights.OnTileLoaded(tile);
+}
+
+// Draws a wall or tree, and then its lights in the same place. `draw` takes the tile and the light at each column.
+template <typename Draw>
+auto DrawLitTree(const d2::TilePlace* place, d2::Tile* tile, const uint32_t* light, Draw draw) -> int {
+	const int drawn = draw(tile, light);
+	if (!drawn || !g_christmas.enabled) return drawn;
+	static bool logged = false;
+	static constexpr uint32_t FULL_LIGHT[] = { 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF };
+	if (auto* lights = g_treeLights.LightsFor(tile, *place, GetTickCount())) {
+		if (!logged) Log("first tree with lights: %d blocks at %d, %d", lights->blockCount, place->x, place->y);
+		logged = true;
+		draw(lights, FULL_LIGHT);
+	}
+	return drawn;
+}
+
+// Game.exe calls these to draw a wall or tree. The register esi holds its place.
+auto __stdcall DrawWall(const d2::TilePlace* place, d2::Tile* tile, int x, int y, const uint32_t* light, int screenMode) -> int {
+	const auto draw = reinterpret_cast<int(__stdcall*)(d2::Tile*, int, int, const uint32_t*, int)>(g_base + d2::WALL_DRAW_CALL_TARGET);
+	return DrawLitTree(place, tile, light, [&](d2::Tile* used, const uint32_t* usedLight) { return draw(used, x, y, usedLight, screenMode); });
+}
+auto __stdcall DrawFadedWall(const d2::TilePlace* place, d2::Tile* tile, int x, int y, const uint32_t* light, int screenMode, int alpha) -> int {
+	const auto draw = reinterpret_cast<int(__stdcall*)(d2::Tile*, int, int, const uint32_t*, int, int)>(g_base + d2::FADED_WALL_DRAW_CALL_TARGET);
+	return DrawLitTree(place, tile, light, [&](d2::Tile* used, const uint32_t* usedLight) { return draw(used, x, y, usedLight, screenMode, alpha); });
+}
+__attribute__((naked)) void OnDrawWall() {
+	asm("popl %%eax\n\tpushl %%esi\n\tpushl %%eax\n\tjmp %P0" : : "i"(DrawWall));
+}
+__attribute__((naked)) void OnDrawFadedWall() {
+	asm("popl %%eax\n\tpushl %%esi\n\tpushl %%eax\n\tjmp %P0" : : "i"(DrawFadedWall));
+}
+
+// Dresses one part of a unit for Christmas while `draw` runs. It may change the colors.
+template <typename Draw>
+void DrawFestive(const d2::Unit* unit, d2::PictureRequest* request, const uint8_t* colors, Draw draw) {
+	if (!g_christmas.enabled) return draw(colors);
+	if (const auto* candy = g_monsters.ColorsFor(unit, *request)) return draw(candy);
+	const auto getPicture = reinterpret_cast<int(__stdcall*)(d2::PictureRequest*, int, int)>(g_base + d2::GET_PICTURE);
+	auto*      file       = g_monsters.PictureFor(unit, *request, colors, [&] { return getPicture(request, 0, 1) ? request->picture : nullptr; });
+	if (!file) return draw(colors);
+	if (!g_hatDrawn) {
+		g_hatDrawn = true;
+		Log("first hat: monster %u, picture of %d x %d", unit->row, file->picture->width, file->picture->height);
+	}
+	// With a file in the request, the game takes the picture from there.
+	const auto frame = request->frame, direction = request->direction;
+	request->file  = file;
+	request->frame = request->direction = 0;
+	draw(colors);
+	request->file      = nullptr;
+	request->frame     = frame;
+	request->direction = direction;
+}
+
+// Game.exe calls these to draw one part of a unit, such as its head. The register esi holds the unit.
+void __stdcall DrawPart(const d2::Unit* unit, d2::PictureRequest* request, int x, int y, uint32_t light, int mode, const uint8_t* colors) {
+	const auto draw = reinterpret_cast<int(__stdcall*)(d2::PictureRequest*, int, int, uint32_t, int, const uint8_t*)>(g_base + d2::PART_DRAW_CALL_TARGET);
+	DrawFestive(unit, request, colors, [&](const uint8_t* used) { draw(request, x, y, light, mode, used); });
+}
+void __stdcall DrawWorldPart(const d2::Unit* unit, d2::PictureRequest* request, int x, int y, uint32_t light, int mode, int screenMode, const uint8_t* colors) {
+	const auto draw = reinterpret_cast<int(__stdcall*)(d2::PictureRequest*, int, int, uint32_t, int, int, const uint8_t*)>(g_base + d2::WORLD_PART_DRAW_CALL_TARGET);
+	DrawFestive(unit, request, colors, [&](const uint8_t* used) { draw(request, x, y, light, mode, screenMode, used); });
+}
+__attribute__((naked)) void OnDrawPart() {
+	asm("popl %%eax\n\tpushl %%esi\n\tpushl %%eax\n\tjmp %P0" : : "i"(DrawPart));
+}
+__attribute__((naked)) void OnDrawWorldPart() {
+	asm("popl %%eax\n\tpushl %%esi\n\tpushl %%eax\n\tjmp %P0" : : "i"(DrawWorldPart));
+}
+
+// Game.exe calls this to add the icon of a floor or wall tile to the automap.
+void __fastcall OnTileIcon(d2::AutomapCell* cell, d2::AutomapCell** tree) { target_finder::AddTileCell(g_game, cell, tree); }
+
 // Game.exe calls this in each frame, after the automap and before the panels.
 void OnDraw() {
+	if (g_christmas.enabled && g_lastLevel != 0) {
+		const auto* row = g_game.getLevelRow(g_lastLevel);
+		g_christmas.Draw(g_draw, row && row[d2::LEVEL_INSIDE_FIELD] == 0, GetTickCount());
+	}
 	if (g_potions.settings.enabled && g_lastLevel != 0 && *g_game.mode <= d2::LAST_OFFLINE_MODE) DrawPotions();
 	if (g_following) {
 		auto*       player = g_game.getPlayer();
@@ -307,12 +396,36 @@ void OnDrawPanels() {
 	reinterpret_cast<void (*)()>(g_base + d2::PANEL_DRAW_CALL_TARGET)();
 }
 
+auto MousePoint() -> target_finder::Point { return { *g_draw.mouseX, *g_draw.mouseY }; }
+
+// Game.exe calls this in each frame, after the panels and before the mouse pointer.
+void OnDrawMenu() {
+	reinterpret_cast<void (*)()>(g_base + d2::MENU_DRAW_CALL_TARGET)();
+	if (g_lastLevel != 0) g_menu.Draw(g_draw, g_hintGame.box, MousePoint());
+}
+
+auto SettingsPath() -> std::wstring { return std::wstring(g_folder) + L"target-finder.ini"; }
+
+void Save(const wchar_t* section, const wchar_t* name, const std::wstring& value) {
+	if (!WritePrivateProfileStringW(section, name, value.c_str(), SettingsPath().c_str())) Log("could not save %ls in [%ls]: error %lu", name, section, GetLastError());
+}
+void Save(const wchar_t* section, const wchar_t* name, int value) { Save(section, name, std::to_wstring(value)); }
+
+void ToggleChristmas() {
+	g_christmas.enabled = !g_christmas.enabled;
+	g_christmas.UpdateTrees(g_tileGame);
+	Save(L"christmas", L"enabled", g_christmas.enabled);
+}
+
+void TogglePotions() {
+	g_potions.settings.enabled = !g_potions.settings.enabled;
+	Save(L"potions", L"enabled", g_potions.settings.enabled);
+}
+
 void ToggleHints() {
 	g_hintsOn   = !g_hintsOn;
 	g_hintsTime = 0;
-	if (!g_hintsOn) g_game.print(L"Item hints off.", COLOR_GREEN);
-	else if (IsPanelOpen(d2::PANEL_INVENTORY)) g_game.print(L"Item hints on.", COLOR_GREEN);
-	else g_game.print(L"Item hints on. Open the inventory.", COLOR_GREEN);
+	Save(L"hints", L"enabled", g_hintsOn);
 }
 
 void UpdateHints(d2::Unit* player, const d2::Level& level) {
@@ -344,15 +457,21 @@ void OnMainLoop() {
 		if (!player) {  // the game ended; without a room, the player is only between two areas
 			g_destination = 0;
 			g_potions.Forget();
+			g_menu.Close();
 		}
 		g_waiting   = false;
 		g_lastLevel = 0;
 		return;
 	}
+	if (g_christmas.enabled) g_monsters.Prepare(g_tileGame);
 	if (!g_greeted) {
 		g_greeted = true;
-		Log("in game (mode %u)", *g_game.mode);
-		g_game.print(L"Target Finder loaded.", COLOR_GREEN);
+		const bool perspective = *reinterpret_cast<uint32_t*>(g_base + d2::PERSPECTIVE) != 0 && *reinterpret_cast<uint32_t*>(g_base + d2::PERSPECTIVE + 4) != 0;
+		Log("in game (mode %u, perspective %d)", *g_game.mode, perspective);
+		wchar_t text[80];
+		swprintf(text, std::size(text), L"Target Finder loaded. F%d opens the menu.", g_menuKey.code - VK_F1 + 1);
+		g_game.print(text, COLOR_GREEN);
+		if (g_christmas.enabled) g_game.print(L"Merry Christmas!", COLOR_RED);
 	}
 	DWORD process = 0;
 	GetWindowThreadProcessId(GetForegroundWindow(), &process);
@@ -388,18 +507,164 @@ void OnMainLoop() {
 		if (g_destination != 0) ContinueRoute(player, *level);
 	}
 	if (toggle) {
-		g_potions.settings.enabled = !g_potions.settings.enabled;
+		TogglePotions();
 		g_game.print(g_potions.settings.enabled ? L"Potion and gold organizer on." : L"Potion and gold organizer off.", COLOR_GREEN);
 	}
 	if (sort) SortBackpack(player);
 	OrganizePotions(player, *level);
-	if (IsPressed(g_hintKey, active)) ToggleHints();
+	if (IsPressed(g_menuKey, active)) {
+		if (*g_game.mode <= d2::LAST_OFFLINE_MODE) g_menu.Toggle();
+		else g_game.print(L"Target Finder works only in single player.", COLOR_RED);
+	}
+	if (IsPressed(g_hintKey, active)) {
+		if (IsHeld(VK_CONTROL)) {
+			ToggleChristmas();
+			g_game.print(g_christmas.enabled ? L"Christmas theme on." : L"Christmas theme off.", COLOR_GREEN);
+		} else {
+			ToggleHints();
+			g_game.print(!g_hintsOn ? L"Item hints off." : IsPanelOpen(d2::PANEL_INVENTORY) ? L"Item hints on." : L"Item hints on. Open the inventory.", COLOR_GREEN);
+		}
+	}
 	UpdateHints(player, *level);
 	if (reveal || entered) {
 		g_waiting = true;
 		g_waitEnd = GetTickCount() + 3000;
 	}
 	if (g_waiting) Reveal();
+}
+
+auto KeyName(const Key& key) -> std::wstring { return L"F" + std::to_wstring(key.code - VK_F1 + 1); }
+
+// Moves to the next key from F1 to F12 that has no other use here.
+void ChangeKey(Key& key, const wchar_t* section, int direction) {
+	const Key* keys[] = { &g_revealKey, &g_targetKey, &g_hintKey, &g_menuKey };
+	do key.code = VK_F1 + (key.code - VK_F1 + direction + 12) % 12;
+	while (std::any_of(std::begin(keys), std::end(keys), [&](const Key* other) { return other != &key && other->code == key.code; }));
+	key.down = true;  // it must be up before it counts as pressed
+	Save(section, L"key", KeyName(key));
+}
+
+constexpr const wchar_t* COLUMN_WORDS[] = { L"life", L"mana", L"rejuvenation", L"any" };  // as in the settings file
+
+void BuildMenu() {
+	using target_finder::MenuRow;
+	using Text     = std::wstring;
+	using IsActive = std::function<bool()>;
+
+	const auto toggle = [](const wchar_t* label, std::function<bool()> isOn, std::function<void()> change, IsActive isActive = {}) {
+		return MenuRow { MenuRow::Switch, label, [change](int) { change(); }, isOn, {}, isActive };
+	};
+	// A switch that only changes and saves one setting.
+	const auto option = [&](const wchar_t* label, bool& setting, const wchar_t* section, const wchar_t* name, IsActive isActive = {}) {
+		return toggle(label, [&setting] { return setting; }, [&setting, section, name] { Save(section, name, setting = !setting); }, isActive);
+	};
+	const auto number = [](const wchar_t* label, int& setting, int most, int step, const wchar_t* unit, const wchar_t* section, const wchar_t* name, IsActive isActive) {
+		const auto change = [&setting, most, step, section, name](int direction) { Save(section, name, setting = std::clamp((setting / step + direction) * step, 0, most)); };
+		return MenuRow { MenuRow::Value, label, change, {}, [&setting, unit] { return std::to_wstring(setting) + unit; }, isActive };
+	};
+	const auto button = [](const wchar_t* label, std::function<void()> press) { return MenuRow { MenuRow::Button, label, [press](int) { press(); }, {}, {}, {} }; };
+	const auto note   = [](const wchar_t* label) { return MenuRow { MenuRow::Note, label, {}, {}, {}, {} }; };
+	const auto key    = [](const wchar_t* label, Key& key, const wchar_t* section) {
+		return MenuRow { MenuRow::Value, label, [&key, section](int direction) { ChangeKey(key, section, direction); }, {}, [&key] { return KeyName(key); }, {} };
+	};
+	auto&      potions     = g_potions.settings;
+	const auto organizes   = [] { return g_potions.settings.enabled; };
+	const auto isChristmas = [] { return g_christmas.enabled; };
+
+	std::vector<MenuRow> potionRows {
+		toggle(L"Organize potions and gold", organizes, TogglePotions),
+		option(L"Pick up gold", potions.gold, L"gold", L"pick_up", organizes),
+		option(L"Swap weak potions for stronger ones", potions.replace, L"potions", L"replace", organizes),
+		number(L"Life potions to carry", potions.wanted[target_finder::Life], 40, 1, L"", L"potions", L"life", organizes),
+		number(L"Mana potions to carry", potions.wanted[target_finder::Mana], 40, 1, L"", L"potions", L"mana", organizes),
+		number(L"Rejuvenation potions to carry", potions.wanted[target_finder::Rejuvenation], 40, 1, L"", L"potions", L"rejuvenation", organizes),
+		number(L"Do not use potions above", potions.fullPercent, 100, 5, L"%", L"potions", L"full", organizes),
+	};
+	for (int i = 0; i < d2::BELT_COLUMNS; ++i) {
+		const auto change = [i](int direction) {
+			auto&     columns = g_potions.settings.columns;
+			const int last    = target_finder::POTION_TYPES;  // this one is "any"
+			const int next    = ((columns[i] ? static_cast<int>(*columns[i]) : last) + direction + last + 1) % (last + 1);
+			columns[i]        = next == last ? std::nullopt : std::optional(static_cast<target_finder::PotionType>(next));
+			Text words;
+			for (const auto& column : columns) words += (words.empty() ? L"" : L" ") + Text(COLUMN_WORDS[column ? static_cast<int>(*column) : last]);
+			Save(L"potions", L"columns", words);
+		};
+		const auto value = [i]() -> Text {
+			constexpr const wchar_t* NAMES[] = { L"Life", L"Mana", L"Rejuv.", L"Any" };
+			const auto&              column  = g_potions.settings.columns[i];
+			return NAMES[column ? static_cast<int>(*column) : target_finder::POTION_TYPES];
+		};
+		potionRows.push_back({ MenuRow::Value, L"Belt column " + std::to_wstring(i + 1), change, {}, value, organizes });
+	}
+
+	g_menu.tabs = {
+		{ L"Map",
+			{
+				option(L"Reveal each area when you enter it", g_auto, L"reveal", L"automatic"),
+				option(L"Mark points with the middle button", g_marks, L"target", L"mark"),
+				button(L"Reveal this area now", [] {
+					g_waiting = true;
+					g_waitEnd = GetTickCount() + 3000;
+				}),
+			} },
+		{ L"Potions", potionRows },
+		{ L"Items",
+			{
+				toggle(L"Show hints in the open inventory", [] { return g_hintsOn; }, ToggleHints),
+				button(L"Organize the backpack now", [] {
+					if (auto* player = g_game.getPlayer(); player && player->inventory) SortBackpack(player);
+				}),
+			} },
+		{ L"Christmas",
+			{
+				toggle(L"Christmas theme", isChristmas, ToggleChristmas),
+				option(L"Falling snow", g_christmas.snowfall, L"christmas", L"snowfall", isChristmas),
+				option(L"Lights and snow on the screen edges", g_christmas.screenEdges, L"christmas", L"screen_edges", isChristmas),
+				toggle(L"Snow on trees and roofs", [] { return g_christmas.snowOnTrees; }, [] {
+					g_christmas.snowOnTrees = !g_christmas.snowOnTrees;
+					g_christmas.UpdateTrees(g_tileGame);
+					Save(L"christmas", L"snow_on_trees", g_christmas.snowOnTrees);
+				}, isChristmas),
+				number(L"Trees with lights", g_treeLights.part, 100, 5, L"%", L"christmas", L"lights", isChristmas),
+				number(L"Monsters and people with hats", g_monsters.part, 100, 5, L"%", L"christmas", L"hats", isChristmas),
+			} },
+		{ L"Keys",
+			{
+				key(L"This menu", g_menuKey, L"menu"),
+				key(L"Reveal the area", g_revealKey, L"reveal"),
+				note(L"with Ctrl: potions and gold on or off"),
+				note(L"with Shift: organize the backpack"),
+				key(L"Next target", g_targetKey, L"target"),
+				note(L"with Ctrl: next important area"),
+				note(L"with Shift: hide the arrow"),
+				key(L"Item hints", g_hintKey, L"hints"),
+				note(L"with Ctrl: Christmas theme on or off"),
+			} },
+	};
+}
+
+// Gives the menu the messages that are for it. Returns true when the game must not see the message.
+auto TakeForMenu(const MSG& message) -> bool {
+	if (message.message == WM_KEYUP && message.wParam == g_menuTook) {
+		g_menuTook = 0;
+		return true;
+	}
+	if (!g_menu.IsOpen()) return false;
+	switch (message.message) {
+	case WM_KEYDOWN:
+		if (!g_menu.Press(static_cast<int>(message.wParam))) return false;
+		g_menuTook = message.wParam;
+		return true;
+	case WM_LBUTTONDOWN:
+	case WM_LBUTTONDBLCLK:
+		if (!g_menu.Contains(g_draw, MousePoint())) return false;
+		g_menu.Click(g_draw, MousePoint());
+		return true;
+	case WM_RBUTTONDOWN:
+	case WM_RBUTTONDBLCLK: return g_menu.Contains(g_draw, MousePoint());
+	default: return false;
+	}
 }
 
 // Game.exe calls this instead of PeekMessageA.
@@ -409,6 +674,10 @@ auto WINAPI OnPeekMessage(MSG* message, HWND window, UINT first, UINT last, UINT
 		busy = true;
 		OnMainLoop();
 		DropClicks();
+		// The main loop only looks at the message here, and takes it later.
+		MSG next;
+		while (g_peekMessage(&next, window, first, last, PM_NOREMOVE) && TakeForMenu(next))
+			if (!g_peekMessage(&next, next.hwnd, next.message, next.message, PM_REMOVE)) break;
 		busy = false;
 	}
 	return g_peekMessage(message, window, first, last, remove);
@@ -422,13 +691,25 @@ auto ReadKey(const wchar_t* path, const wchar_t* section, int fallback) -> int {
 }
 
 void ReadSettings() {
-	wchar_t path[MAX_PATH + 32];
-	swprintf(path, MAX_PATH + 32, L"%lstarget-finder.ini", g_folder);
+	const auto  file = SettingsPath();
+	const auto* path = file.c_str();
 	g_revealKey.code = ReadKey(path, L"reveal", VK_F11);
 	g_targetKey.code = ReadKey(path, L"target", VK_F9);
 	g_hintKey.code   = ReadKey(path, L"hints", VK_F10);
+	g_menuKey.code   = ReadKey(path, L"menu", VK_F12);
 	g_marks          = GetPrivateProfileIntW(L"target", L"mark", 1, path) != 0;
 	g_auto           = GetPrivateProfileIntW(L"reveal", L"automatic", 0, path) != 0;
+
+	g_hintsOn        = GetPrivateProfileIntW(L"hints", L"enabled", 0, path) != 0;
+
+	const auto isFestive    = [&](const wchar_t* name) { return GetPrivateProfileIntW(L"christmas", name, 1, path) != 0; };
+	g_christmas.enabled     = isFestive(L"enabled");
+	g_christmas.snowfall    = isFestive(L"snowfall");
+	g_christmas.screenEdges = isFestive(L"screen_edges");
+	g_christmas.snowOnTrees = isFestive(L"snow_on_trees");
+
+	g_monsters.part     = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"christmas", L"hats", 50, path)), 0, 100);
+	g_treeLights.part   = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"christmas", L"lights", 20, path)), 0, 100);
 
 	auto&      potions = g_potions.settings;
 	const auto read    = [&](const wchar_t* name, int fallback) { return static_cast<int>(GetPrivateProfileIntW(L"potions", name, fallback, path)); };
@@ -443,10 +724,9 @@ void ReadSettings() {
 	if (swscanf(text, L"%15ls %15ls %15ls %15ls", words[0], words[1], words[2], words[3]) == d2::BELT_COLUMNS) {
 		for (int i = 0; i < d2::BELT_COLUMNS; ++i) {
 			auto& column = potions.columns[i];
-			if (_wcsicmp(words[i], L"life") == 0) column = target_finder::Life;
-			else if (_wcsicmp(words[i], L"mana") == 0) column = target_finder::Mana;
-			else if (_wcsicmp(words[i], L"rejuvenation") == 0) column = target_finder::Rejuvenation;
-			else column.reset();
+			column.reset();
+			for (int type = 0; type < target_finder::POTION_TYPES; ++type)
+				if (_wcsicmp(words[i], COLUMN_WORDS[type]) == 0) column = static_cast<target_finder::PotionType>(type);
 		}
 	}
 	potions.gold                                = GetPrivateProfileIntW(L"gold", L"pick_up", 1, path) != 0;
@@ -497,6 +777,7 @@ void Start(HMODULE self) {
 		return;
 	}
 	ReadSettings();
+	BuildMenu();
 	g_game = d2::LoadApi(g_base);
 	AddVectoredExceptionHandler(0, LogCrash);
 	g_draw        = d2::LoadDrawApi(g_base);
@@ -504,8 +785,15 @@ void Start(HMODULE self) {
 	g_peekMessage = *reinterpret_cast<decltype(&PeekMessageA)*>(g_base + d2::PEEK_MESSAGE_IMPORT);
 	g_itemGame    = d2::LoadItemApi(g_base);
 	g_hintGame    = d2::LoadHintApi(g_base);
+	g_tileGame    = d2::LoadTileApi(g_base);
+	for (const auto call : d2::WALL_DRAW_CALLS)
+		if (!PatchCall(call, OnDrawWall)) return Log("off: could not change the game in memory");
+	for (const auto call : d2::FADED_WALL_DRAW_CALLS)
+		if (!PatchCall(call, OnDrawFadedWall)) return Log("off: could not change the game in memory");
 	if (!PatchCall(d2::USE_FROM_BELT_CALL, OnUseFromBelt) || !PatchCall(d2::USE_FROM_BACKPACK_CALL, reinterpret_cast<void (*)()>(OnUseFromBackpack))
-		|| !PatchCall(d2::PANEL_DRAW_CALL, OnDrawPanels) || !PatchCall(d2::DRAW_CALL, OnDraw) || !Patch(d2::PEEK_MESSAGE_IMPORT, &OnPeekMessage)) {
+		|| !PatchCall(d2::TILE_LOADED_CALL, reinterpret_cast<void (*)()>(OnTileLoaded)) || !PatchCall(d2::TILE_ICON_CALL, reinterpret_cast<void (*)()>(OnTileIcon))
+		|| !PatchCall(d2::PART_DRAW_CALL, OnDrawPart) || !PatchCall(d2::WORLD_PART_DRAW_CALLS[0], OnDrawWorldPart) || !PatchCall(d2::WORLD_PART_DRAW_CALLS[1], OnDrawWorldPart)
+		|| !PatchCall(d2::PANEL_DRAW_CALL, OnDrawPanels) || !PatchCall(d2::MENU_DRAW_CALL, OnDrawMenu) || !PatchCall(d2::DRAW_CALL, OnDraw) || !Patch(d2::PEEK_MESSAGE_IMPORT, &OnPeekMessage)) {
 		Log("off: could not change the game in memory");
 		return;
 	}

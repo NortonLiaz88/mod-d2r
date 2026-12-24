@@ -50,9 +50,16 @@ static void __stdcall RevealRoom(Room1* room, uint32_t evenIfUnseen, AutomapLaye
 }
 static auto __fastcall NewCell() -> AutomapCell* { return new AutomapCell {}; }
 static void __fastcall AddCell(AutomapCell* cell, AutomapCell** tree) {
-	CHECK(tree == &g_layer.objects);
-	g_cells.push_back(*cell);
+	if (tree == &g_layer.objects) g_cells.push_back(*cell);
+	// Like the game: one icon for each place, in the order of y and x.
+	while (*tree) {
+		const int order = cell->y != (*tree)->y ? cell->y - (*tree)->y : cell->x - (*tree)->x;
+		if (order == 0) return;
+		tree = &(*tree)->children[order > 0];
+	}
+	*tree = cell;
 }
+static auto MakeCell(uint16_t icon, int16_t x, int16_t y) -> AutomapCell* { return new AutomapCell { 0, icon, x, y, 0, {} }; }
 static auto __fastcall GetLayerInfo(uint32_t) -> LayerInfo* { return &g_info; }
 static auto __stdcall GetObjectRow(uint32_t id) -> const uint8_t* { return reinterpret_cast<const uint8_t*>(g_objectRows[id]); }
 
@@ -99,6 +106,32 @@ int main() {
 	CHECK(g_cells.size() == 1 && g_cells[0].icon == 376);
 	// Subtile (116 * 5 + 12, 50 * 5 + 7) = (592, 257)
 	CHECK(g_cells[0].x == 537 && g_cells[0].y == 676);
+
+	// A waypoint without its own icon gets one, unless its floor tile already gave it.
+	PresetUnit waypoint { 0, 119, 20, nullptr, 0, 2, 10 };
+	reinterpret_cast<uint8_t*>(g_objectRows[119])[OBJECT_ACTION_FIELD] = ACTION_WAYPOINT;
+	g_rooms[2].presets = &waypoint;
+	g_layer.objects    = nullptr;
+	g_cells.clear();
+	CHECK(RevealCurrentLevel(game).waypointTiles == 0);
+	CHECK(g_cells.size() == 1 && g_cells[0].icon == 307);
+	const auto place = g_cells[0];
+
+	// The grass below the waypoint comes first, and the game would keep only the grass.
+	using target_finder::AddTileCell;
+	using target_finder::FindCell;
+	for (const int dx : { 0, -8, 8, 16 }) AddTileCell(game, MakeCell(189, place.x + dx, place.y), &g_layer.floors);
+	AddTileCell(game, MakeCell(307, place.x + 8, place.y), &g_layer.floors);
+	CHECK(FindCell(g_layer.floors, place.x + 8, place.y)->icon == 307);
+	CHECK(FindCell(g_layer.floors, place.x, place.y)->icon == 189 && FindCell(g_layer.floors, place.x + 16, place.y)->icon == 189);
+	AddTileCell(game, MakeCell(19, place.x + 8, place.y), &g_layer.floors);  // more ground changes nothing
+	CHECK(FindCell(g_layer.floors, place.x + 8, place.y)->icon == 307);
+	AddTileCell(game, MakeCell(5, place.x, place.y + 4), &g_layer.floors);
+	CHECK(FindCell(g_layer.floors, place.x, place.y + 4)->icon == 5);  // an empty place
+	g_layer.objects = nullptr;
+	g_cells.clear();
+	const auto again = RevealCurrentLevel(game);
+	CHECK(again.waypointTiles == 1 && again.objects == 0 && g_cells.empty());
 	puts(g_failures ? "FAILED" : "reveal test passed");
 	return g_failures != 0;
 }

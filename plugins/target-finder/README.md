@@ -6,17 +6,18 @@ It reveals the whole automap of the area where you are, with its exits, waypoint
 It also lets you pick a target in that area, or an important area of the act, and follow an arrow to it.
 It organizes your potions: it fills the belt, picks up the ones you need, and does not let you waste them.
 It also picks up gold, organizes the backpack, and says which items to wear, put in the cube, keep or sell.
+A Christmas theme brings snow, lights and Santa hats. A menu inside the game turns each of these on or off.
 
-Revealing the map, the arrow, the routes to other areas, the way on foot, the potions, the gold and the backpack
-work in the running game. The marked points, the item hints and the replacement of weak potions pass their
-tests with a fake game, but have not been tested in a running game yet.
+Revealing the map, the arrow, the routes to other areas, the way on foot, the potions, the gold, the backpack and the
+item hints work in the running game. The Santa hats work there too, also with a Glide wrapper (`-3dfx`). The marked points, the lights on the trees and the menu pass their tests with a fake game, but have
+not been tested in a running game yet. The same goes for the icons of waypoints that the parchment map used to hide.
 
 ## Install
 
 1. Back up your saves (`Saved Games\Diablo II`). The game saves the revealed map with the character.
 2. Copy `version.dll` and `target-finder.ini` from `dist/target-finder/` to the folder of `Game.exe`.
    If that folder already has a `version.dll`, stop: it belongs to another mod.
-3. Start the game as usual. "Target Finder loaded." appears when you enter a game.
+3. Start the game as usual. "Target Finder loaded. F12 opens the menu." appears when you enter a game.
 
 To uninstall, delete both files.
 
@@ -24,12 +25,14 @@ To uninstall, delete both files.
 
 | Key | Action |
 | --- | --- |
+| F12 | Open or close the menu |
 | F11 | Reveal the automap of the current area |
 | F9 | Go to the next target of the current area |
 | Ctrl + F9 | Go to the next important area of the act, in the order of the story |
 | Middle mouse button | Mark the point under the mouse on the open automap |
 | Shift + F9 | Hide the arrow |
 | F10 | Show or hide the item hints |
+| Ctrl + F10 | Turn the Christmas theme on or off |
 | Shift + F11 | Organize the backpack |
 | Ctrl + F11 | Turn the potion and gold organizer on or off |
 
@@ -43,6 +46,15 @@ If the plugin finds no way, for example to a point in the water, the arrow and t
 On the way to another area, the arrow points at the exit that leads there and shows how many areas are left. It changes by itself in each new area. In the
 last area it points at the quest object or the boss, if the map places one. The way does not use waypoints or portals that
 open during the game, so Canyon of the Magi and the temple of Nihlathak are not reachable from their towns.
+
+### Menu
+
+F12 opens a menu over the game, with the tabs Map, Potions, Items, Christmas and Keys. Each change works at once, and the
+plugin saves it in `target-finder.ini`. The game goes on behind the menu, so open it in a safe place.
+
+Use the mouse, or the keyboard: Tab changes the tab, the arrows choose a row and change its value, Enter or Space presses it,
+and Esc closes the menu. A click on the menu does not move your character. Gray rows have no effect until you turn on the
+first row of their tab. In Keys, a key that already has another use here is skipped.
 
 ### Potions
 
@@ -94,9 +106,24 @@ hints: it does not move or sell any item.
 The plugin compares items by their defense or damage and by a sum of their attributes, so it does not know your build.
 It compares a weapon only with one of the same kind. Potions, scrolls, keys and quest items have no frame.
 
+### Christmas theme
+
+Snow falls in the outdoor areas and lies on the ends of leaves and on roofs. A string of lights hangs at the top of the screen,
+and snow lies on the bar at the bottom. The ground stays as it is.
+
+One in five of the large trees has strings of small lights. Most of the lights stay on, and a few at a time take turns to rest.
+`lights=20` in the section `[christmas]` of `target-finder.ini` says how many of 100 trees have them, and 0 turns them off.
+
+Half of the monsters and townspeople that look human wear a Santa hat, and some of them carry a weapon in the colors of a
+candy cane. `hats=50` in the section `[christmas]` of `target-finder.ini` says how many of 100 wear one. Animals, demons and
+the dead have no hats.
+
+Ctrl + F10 turns the whole theme on or off at any moment, and the plugin saves your choice as `enabled=1` or `enabled=0` in
+the same section. The menu also turns the falling snow, the edges of the screen and the snow on trees on or off one by one.
+
 ### Settings
 
-`target-finder.ini` changes the keys, the columns and the number of potions, turns off the marks, or reveals each area when you enter it.
+The menu changes all of them. They are in `target-finder.ini`, which you can also edit while the game is closed.
 
 If something goes wrong, `target-finder.log`, in the same folder, says what happened.
 
@@ -104,8 +131,25 @@ If something goes wrong, `target-finder.log`, in the same folder, says what happ
 
 `Game.exe` loads `version.dll` from its own folder before the one in Windows. The plugin passes the original functions on to
 Windows, and changes no file of the game. In memory, it replaces the pointer to `PeekMessageA`, to run once in
-each turn of the main loop, two calls in the function that draws a frame, to draw the arrow under the game's panels and the
-item hints over them, and two calls made just before the game uses an item, to keep the potions that you do not need.
+each turn of the main loop, three calls in the function that draws a frame, to draw the arrow under the game's panels, and the
+item hints and the menu over them, and two calls made just before the game uses an item, to keep the potions that you do not need.
+
+The main loop looks at each message of Windows before it takes it. While the menu is open, the plugin removes the clicks and
+keys that are for the menu at that point, so the game never sees them.
+
+On the automap, the game keeps one floor icon for each place. The [parchment map](../../tools/automap) gives an icon to plain
+ground too, and that hid the waypoints, bridges and other floor icons on top of it. One changed call lets them take the place
+of the ground.
+
+The snow on the trees needs no files either. When the game loads the pixels of a tile, one more changed call covers the parts
+that stand out with the nearest light colors of the palette of that act.
+
+For the lights, the plugin makes tiles that have only the bulbs, on the branches of that tree. Four changed calls draw one of
+them right after the tree, in the same place and with full light. So what stands in front of the tree hides its lights too.
+
+The game draws a monster in parts, such as the head, the body and the weapon. Three more changed calls give it another picture
+for the head: the plugin finds the head in the picture of the game, paints a hat on a copy, and packs it like a frame of a DC6
+file. It does this once for each frame, in memory. The game then draws it with its own light and walls.
 
 To move or pick up an item, it sends the same command as your click, so the game applies its own rules.
 

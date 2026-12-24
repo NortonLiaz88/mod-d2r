@@ -211,6 +211,7 @@ struct DrawApi {
 	int *screenWidth, *screenHeight;
 	int *automapOn, *automapScale, *automapX, *automapY;
 	RECT* automapArea;
+	int *mouseX, *mouseY;  // on the screen of the game, also when a renderer makes the window larger
 };
 
 struct BeltRow {  // a row of belts.txt
@@ -247,6 +248,116 @@ struct ItemApi {
 	int(__stdcall* getGoldLimit)(Unit*);  // the most gold that the character can carry
 	int(__stdcall* getAlignment)(Unit*);  // of a monster
 };
+
+#pragma pack(push, 1)
+struct TileSet;
+
+struct TileBlock {  // a part of the picture of a tile
+	int16_t  x, y;
+	int16_t  texture;  // of the 3D renderers, or 0
+	uint8_t  unknown6[2];
+	uint16_t format;
+	uint16_t size;  // of the data, in bytes
+	uint8_t  unknownC[4];
+	uint8_t* data;
+};
+
+struct Tile {
+	int32_t     direction;
+	uint8_t     unknown4[0x10];
+	int32_t     orientation;  // what kind of tile it is
+	uint8_t     unknown18[0x34];
+	int32_t     dataSize;  // of the blocks and their data together
+	int32_t     blockCount;
+	TileBlock*  blocks;  // null until the game needs the tile
+	const char* path;    // of the DT1 file
+	void*       cacheEntry;
+};
+#pragma pack(pop)
+
+struct TilePlace {  // a tile in the world
+	int32_t x, y;
+};
+
+struct TileFile {
+	uint8_t unknown0[0x10C];
+	int32_t tileCount;
+	Tile*   tiles;
+};
+
+struct TileSet {  // a loaded DT1 file
+	uint8_t   unknown0[0x104];
+	TileFile* file;
+	uint32_t  unknown108;
+	TileSet*  next;
+};
+
+static_assert(offsetof(TileFile, tiles) == 0x110 && offsetof(TileSet, next) == 0x10C);
+static_assert(sizeof(TileBlock) == 0x14 && offsetof(TileBlock, format) == 8 && offsetof(TileBlock, data) == 0x10);
+static_assert(offsetof(Tile, orientation) == 0x14 && offsetof(Tile, dataSize) == 0x4C && offsetof(Tile, blocks) == 0x54 && sizeof(Tile) == 0x60);
+
+constexpr int32_t  TILE_FLOOR = 0, TILE_SHADOW = 13, TILE_TREE = 14, TILE_ROOF = 15;  // Tile::orientation
+constexpr uint16_t TILE_BLOCK_DIAMOND = 1;                          // TileBlock::format of a floor
+constexpr size_t   MAX_TILE_PATH      = 260;
+constexpr size_t   LEVEL_INSIDE_FIELD = 8;  // the IsInside column of a loaded levels.txt row, one byte
+
+// What the Christmas theme uses, besides DrawApi.
+struct TileApi {
+	void(__stdcall* finishTile)(Tile*);  // makes the addresses of the blocks after the data is read
+	int(__fastcall* openFile)(int, const char* path, void** file, int quiet);
+	void(__fastcall* readFile)(int, void* file, void* data, int size);
+	void(__fastcall* closeFile)(int, void* file);
+	TileSet** tileSets;  // the first of the loaded ones
+	void(__fastcall** releaseTextures)(Tile*);  // points to the function of the 3D renderer, or to null
+};
+
+struct PictureTextures {  // of the 3D renderers, which write here and need zeros at first
+	struct {
+		uint32_t size, number;  // which texture, or zeros
+	} places[4];  // for the ways to draw a picture
+	uint32_t spare[8];
+};
+
+struct Picture {  // one frame of an animation, ready to draw
+	uint32_t flags;
+	int32_t  width, height;
+	int32_t  x, y;  // from the point where it is drawn to its left side and its last row
+	uint32_t unknown14;
+	PictureTextures* textures;  // the 3D renderers stop the game if it is null
+	int32_t  size;     // of the data, in bytes
+	uint8_t  data[1];
+};
+
+#pragma pack(push, 1)
+struct PictureFile {  // an animation, like a loaded DC6 file
+	uint32_t version;
+	uint32_t flags, format, unknownC;
+	uint32_t directions, frames;
+	Picture* picture;  // the first one of directions * frames
+};
+#pragma pack(pop)
+
+constexpr uint32_t PICTURE_FILE_VERSION = 6;
+
+struct PictureRequest {  // the game fills it to draw one part of a unit
+	uint32_t frame;
+	uint8_t  unknown4;
+	uint8_t  component;
+	uint8_t  unknown6[0x16];
+	uint32_t componentCode, armorCode;
+	uint8_t  unknown24[0x10];
+	PictureFile* file;  // null for units, whose pictures the game finds by the codes
+	uint32_t unknown38;
+	Picture* picture;  // set while the game draws it
+	uint32_t direction;
+	uint32_t unknown44;
+};
+
+static_assert(offsetof(Picture, data) == 0x20 && offsetof(PictureRequest, component) == 5 && offsetof(PictureRequest, picture) == 0x3C);
+static_assert(offsetof(PictureRequest, componentCode) == 0x1C && offsetof(PictureRequest, file) == 0x34 && sizeof(PictureRequest) == 0x48);
+static_assert(offsetof(Picture, textures) == 0x18 && offsetof(PictureFile, picture) == 0x18);
+
+constexpr uint8_t COMPONENT_HEAD = 0, COMPONENT_BODY = 1, COMPONENT_RIGHT_HAND = 5, COMPONENT_LEFT_HAND = 6;
 
 struct QuestLog {
 	const uint8_t* flags;
@@ -330,6 +441,29 @@ constexpr Check CHECKS[] = {
 	{ 0x22B400, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x08, 0x85, 0xC0, 0x75, 0x1F, 0x68, 0x7D } },
 	{ 0x04DCD0, { 0xA0, 0x0C, 0x06, 0x7A, 0x00, 0xC3, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC } },
 	{ 0x057037, { 0xE8, 0x34, 0xC4, 0xFF, 0xFF, 0x39, 0x1D, 0xD0, 0x27, 0x7A, 0x00, 0x74 } },
+	{ 0x057104, { 0xE8, 0x17, 0x10, 0x04, 0x00, 0x39, 0x1D, 0x14, 0x28, 0x7A, 0x00, 0x74 } },
+	{ 0x06885A, { 0xA3, 0xB0, 0x6A, 0x7A, 0x00, 0x89, 0x0D, 0xAC, 0x6A, 0x7A, 0x00, 0xE8 } },
+	{ 0x057E00, { 0xE8, 0xFB, 0xFC, 0xFF, 0xFF, 0x5B, 0x8B, 0xE5, 0x5D, 0xC2, 0x04, 0x00 } },
+	{ 0x0713EB, { 0xE8, 0x90, 0x50, 0x08, 0x00, 0x8B, 0x4D, 0xC0, 0x8B, 0x45, 0xD4, 0x0F } },
+	{ 0x071308, { 0xE8, 0x43, 0x51, 0x08, 0x00, 0xE9, 0xDE, 0x00, 0x00, 0x00, 0x8B, 0x4D } },
+	{ 0x07136C, { 0xE8, 0xDF, 0x50, 0x08, 0x00, 0xEB, 0x7D, 0x8B, 0x4D, 0x08, 0x8B, 0x55 } },
+	{ 0x0F6450, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x20, 0x8B, 0x4D, 0x1C, 0x8B, 0x55, 0x18 } },
+	{ 0x0DF185, { 0xE8, 0x96, 0x77, 0x01, 0x00, 0x85, 0xC0, 0x8B, 0x4D, 0xF8, 0x74, 0x07 } },
+	{ 0x0DF3D1, { 0xE8, 0x4A, 0x75, 0x01, 0x00, 0x85, 0xC0, 0x8B, 0x4D, 0xF4, 0x74, 0x07 } },
+	{ 0x0DF170, { 0xE8, 0xDB, 0x77, 0x01, 0x00, 0xEB, 0x13, 0x8B, 0x55, 0xEC, 0x52, 0x8D } },
+	{ 0x0DF3BC, { 0xE8, 0x8F, 0x75, 0x01, 0x00, 0xEB, 0x13, 0x8B, 0x55, 0xE8, 0x52, 0x8D } },
+	{ 0x0F6920, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x18, 0x8B, 0x4D, 0x14, 0x8B, 0x55, 0x10 } },
+	{ 0x0F6950, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x1C, 0x8B, 0x4D, 0x18, 0x8B, 0x55, 0x14 } },
+	{ 0x1FDEA0, { 0x55, 0x8B, 0xEC, 0x56, 0x8B, 0x75, 0x08, 0x8B, 0x56, 0x5C, 0x85, 0xD2 } },
+	{ 0x1FDE89, { 0xFF, 0x15, 0x1C, 0xCB, 0x88, 0x00, 0xC7, 0x46, 0x54, 0x00, 0x00, 0x00 } },
+	{ 0x2001F0, { 0x55, 0x8B, 0xEC, 0x81, 0xEC, 0x24, 0x02, 0x00, 0x00, 0xA1, 0xE0, 0x9D } },
+	{ 0x2008D0, { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x08, 0x83, 0x7D, 0x08, 0x00, 0xA1, 0xB4 } },
+	{ 0x0F6480, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x1C, 0x8B, 0x4D, 0x18, 0x8B, 0x55, 0x14 } },
+	{ 0x1FDF37, { 0xE8, 0x84, 0xC5, 0x00, 0x00, 0xB8, 0x01, 0x00, 0x00, 0x00, 0x5E, 0x5D } },
+	{ 0x20A4C0, { 0x55, 0x8B, 0xEC, 0x8B, 0x4D, 0x08, 0x85, 0xC9, 0x75, 0x1F, 0x68, 0xC9 } },
+	{ 0x116E46, { 0x55, 0x8B, 0xEC, 0x56, 0x8B, 0xF2, 0x8B, 0x55, 0x08, 0x8B, 0xCE, 0xE8 } },
+	{ 0x116F85, { 0x55, 0x8B, 0xEC, 0x81, 0xEC, 0x0C, 0x01, 0x00, 0x00, 0xA1, 0xE0, 0x9D } },
+	{ 0x116E84, { 0x8B, 0xCA, 0x85, 0xC9, 0x75, 0x1C, 0x6A, 0x49, 0xE8, 0xFF, 0x11, 0xEF } },
 	{ 0x098B3B, { 0xE8, 0x00, 0x97, 0x02, 0x00, 0x85, 0xC0, 0x0F, 0x85, 0xAC, 0x00, 0x00 } },
 	{ 0x0878AE, { 0xE8, 0x8D, 0xA9, 0x03, 0x00, 0x85, 0xC0, 0x0F, 0x85, 0xBB, 0x00, 0x00 } },
 };
@@ -341,6 +475,20 @@ constexpr uint32_t DRAW_CALL            = 0x056FAA;  // a call made in each fram
 constexpr uint32_t DRAW_CALL_TARGET     = 0x055510;
 constexpr uint32_t PANEL_DRAW_CALL        = 0x057037;  // a call made in each frame after the inventory
 constexpr uint32_t PANEL_DRAW_CALL_TARGET = 0x053470;
+constexpr uint32_t MENU_DRAW_CALL         = 0x057104;  // a call made in each frame after the panels, before the mouse pointer
+constexpr uint32_t MENU_DRAW_CALL_TARGET  = 0x098120;
+constexpr uint32_t TILE_ICON_CALL         = 0x057E00;  // the call of addCell for the icon of a floor or wall tile
+constexpr uint32_t PART_DRAW_CALL         = 0x0713EB;  // the call that draws one part of a unit, with the unit in esi
+constexpr uint32_t PART_DRAW_CALL_TARGET  = 0x0F6480;
+constexpr uint32_t WORLD_PART_DRAW_CALLS[]     = { 0x071308, 0x07136C };  // the same, with the perspective of the 3D renderers
+constexpr uint32_t WORLD_PART_DRAW_CALL_TARGET = 0x0F6450;
+constexpr uint32_t WALL_DRAW_CALLS[]       = { 0x0DF185, 0x0DF3D1 };  // the calls that draw a wall or tree, with its TilePlace in esi
+constexpr uint32_t WALL_DRAW_CALL_TARGET   = 0x0F6920;
+constexpr uint32_t FADED_WALL_DRAW_CALLS[] = { 0x0DF170, 0x0DF3BC };  // the same, for one that hides the player
+constexpr uint32_t FADED_WALL_DRAW_CALL_TARGET = 0x0F6950;
+constexpr uint32_t GET_PICTURE            = 0x2001F0;  // puts the picture in the request, and returns 0 if there is none
+constexpr uint32_t PERSPECTIVE            = 0x32DA48;  // two numbers: the player wants it, and the renderer can do it
+constexpr uint32_t TILE_LOADED_CALL       = 0x1FDF37;  // the call of finishTile, after the game reads a tile
 // Two calls of isBusy, made just before the game uses an item. When it returns 1, the game does nothing.
 constexpr uint32_t USE_FROM_BELT_CALL     = 0x098B3B;  // here ebx is not 0 when the item is for the mercenary
 constexpr uint32_t USE_FROM_BACKPACK_CALL = 0x0878AE;
@@ -385,6 +533,8 @@ inline auto LoadDrawApi(uintptr_t base) -> DrawApi {
 	at(api.automapX, 0x3A5198);
 	at(api.automapY, 0x3A519C);
 	at(api.automapArea, 0x3A51C8);
+	at(api.mouseX, 0x3A6AB0);
+	at(api.mouseY, 0x3A6AAC);
 	return api;
 }
 
@@ -431,6 +581,18 @@ inline auto LoadHintApi(uintptr_t base) -> HintApi {
 	at(api.getName, 0x08C060);
 	at(api.box, 0x0F6300);
 	at(api.difficulty, 0x3A060C);
+	return api;
+}
+
+inline auto LoadTileApi(uintptr_t base) -> TileApi {
+	const auto at = [base]<typename T>(T& target, uint32_t offset) { target = reinterpret_cast<T>(base + offset); };
+	TileApi    api {};
+	at(api.finishTile, 0x20A4C0);
+	at(api.openFile, 0x116E46);
+	at(api.readFile, 0x116F85);
+	at(api.closeFile, 0x116E84);
+	at(api.tileSets, 0x4ADBB4);
+	at(api.releaseTextures, 0x48CB1C);
 	return api;
 }
 
