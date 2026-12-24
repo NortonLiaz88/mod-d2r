@@ -106,6 +106,7 @@ static void TestTiles() {
 	tile.dataSize = sizeof(data), tile.blockCount = 2, tile.blocks = data.blocks, tile.path = "DATA\\GLOBAL\\TILES\\Act1/Town/Floor.dt1";
 
 	ChristmasTheme theme;
+	theme.ground = 0.8;
 	const auto measure = [&] {  // the change of the mean light
 		fill();
 		const Data before = data;
@@ -117,7 +118,7 @@ static void TestTiles() {
 		return change / 256;
 	};
 	const double ground = measure();
-	CHECK(ground > 15 && ground < 130);
+	CHECK(ground > 5 && ground < 130);
 	theme.OnTileLoaded(game, &tile);
 	CHECK(g_opened == 1 && g_closed == 1);
 	tile.orientation = TILE_TREE;
@@ -128,6 +129,7 @@ static void TestTiles() {
 		fill();
 		tile.orientation = TILE_FLOOR, tile.material = 0, tile.dataSize = sizeof(data), tile.blockCount = 2, tile.path = "DATA\\GLOBAL\\TILES\\Act1/Town/Floor.dt1", tile.blocks = data.blocks;
 		ChristmasTheme other;
+		other.ground = 0.8;
 		change(other);
 		const Data before = data;
 		other.OnTileLoaded(game, &tile);
@@ -160,10 +162,15 @@ static void TestDrifts() {
 	for (int x = 2; x < 78; x += 2) {
 		// The upper left side of a tile, from (0, 40) to (80, 0), touches the lower right side of its neighbor.
 		const int y = 40 - x / 2;
-		edges       = std::max(edges, std::abs(drifts.At(x, y, 0x1234) - drifts.At(x + 80, y + 40, 0xFEDC)));
-		inside      = std::max(inside, std::abs(drifts.At(80, 20 + x / 2, 0) - drifts.At(80, 20 + x / 2, 0xFFFF)));
+		edges       = std::max(edges, std::abs(drifts.At(x, y, 0x1234, 0.5) - drifts.At(x + 80, y + 40, 0xFEDC, 0.5)));
+		inside      = std::max(inside, std::abs(drifts.At(80, 20 + x / 2, 0, 0.5) - drifts.At(80, 20 + x / 2, 0xFFFF, 0.5)));
 	}
 	CHECK(edges < 0.02 && inside > 0.3);
+	for (const int percent : { 0, 10, 35, 60, 100 }) {
+		int covered = 0;
+		for (int i = 0; i < 20000; ++i) covered += drifts.At(static_cast<int>(Scatter(i + 1) % 160), static_cast<int>(Scatter(i + 7777777) % 80), Scatter(i % 100 + 500), percent / 100.0) > 0;
+		CHECK(std::abs(covered / 200.0 - percent) < 5);
+	}
 }
 
 static void TestSpeed() {
@@ -180,9 +187,9 @@ static void TestSpeed() {
 	}
 	Tile tile {};
 	tile.dataSize = sizeof(data), tile.blockCount = 25, tile.blocks = data.blocks;
-	CoverTile(tile, colors);
+	CoverTile(tile, colors, 0.35);
 	const auto start = GetTickCount();
-	for (int i = 0; i < 200; ++i) CoverTile(tile, colors);
+	for (int i = 0; i < 200; ++i) CoverTile(tile, colors, 0.35);
 	printf("christmas: %.2f ms for a floor tile\n", (GetTickCount() - start) / 200.0);
 }
 

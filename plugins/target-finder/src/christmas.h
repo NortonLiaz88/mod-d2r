@@ -207,28 +207,43 @@ public:
 			for (int x = 0; x < WIDTH; ++x) {
 				const double u = TURN * (static_cast<double>(x) / WIDTH + static_cast<double>(y) / HEIGHT);  // along the two sides of the tile
 				const double v = TURN * (static_cast<double>(y) / HEIGHT - static_cast<double>(x) / WIDTH);
-				m_common[y][x] = static_cast<float>(std::sin(u + 1.3 * std::sin(v + 0.7)) * 0.6 + std::sin(v + 1.1 * std::sin(2 * u + 2.1)) * 0.6
-					+ 0.8 * std::sin(2 * u - v + 4.0) + 0.7 * std::sin(3 * v + u + 1.0) + 0.5 * std::sin(3 * u + 2 * v));
+				m_common[y][x] = static_cast<float>(0.5 * std::sin(u + 1.3 * std::sin(v + 0.7)) + 0.4 * std::sin(v + 1.1 * std::sin(u + 2.1))
+					+ 0.3 * std::sin(2 * u - 3 * v + 4.0) + 0.25 * std::sin(5 * v + 2 * u + 1.0) + 0.2 * std::sin(6 * u + std::sin(4 * v)));
 				const double middle = std::pow(std::cos(u / 2) * std::cos(v / 2), 2);  // 0 at the edges
 				m_middle[y][x]      = static_cast<float>(middle);
 				m_across[y][x]      = static_cast<float>(middle * std::sin(u + v / 2));
 			}
+		for (uint32_t tile = 1; tile <= 40; ++tile)
+			for (int i = 0; i < 250; ++i) {
+				const uint32_t place = Scatter(tile * 1000 + i);
+				m_levels.push_back(Wave(place % WIDTH, place / WIDTH % HEIGHT, Scatter(tile)));
+			}
+		std::sort(m_levels.begin(), m_levels.end());
 	}
-	auto At(int x, int y, uint32_t random) const -> double {
-		x = Remainder(x, WIDTH), y = Remainder(y, HEIGHT);
-		const double first = (random & 0xFF) / 127.5 - 1, second = (random >> 8 & 0xFF) / 127.5 - 1;
-		return std::clamp(0.5 + 0.34 * (m_common[y][x] + 2.4 * first * m_middle[y][x] + 3 * second * m_across[y][x]), 0.0, 1.0);
+	// `ground` is the part of the ground with snow, from 0 to 1. The rest has none.
+	// The height of what lies on the ground, from -2 to 2, makes the edges of the patches uneven.
+	auto At(int x, int y, uint32_t random, double ground, double height = 0) const -> double {
+		if (ground <= 0) return 0;
+		const double level = m_levels[std::min<size_t>(static_cast<size_t>((1 - ground) * m_levels.size()), m_levels.size() - 1)];
+		return std::clamp((Wave(x, y, random) + 0.3 * height - level) / 0.9, 0.0, 1.0);
 	}
 
 private:
 	static constexpr int    WIDTH = 160, HEIGHT = 80;
 	static constexpr double TURN = 6.283185307179586;
 	float                   m_common[HEIGHT][WIDTH], m_middle[HEIGHT][WIDTH], m_across[HEIGHT][WIDTH];
+	std::vector<double>     m_levels;  // a sample of the pattern, in order: it tells which level a part of the ground exceeds
+
+	auto Wave(int x, int y, uint32_t random) const -> double {
+		x = Remainder(x, WIDTH), y = Remainder(y, HEIGHT);
+		const double first = (random & 0xFF) / 127.5 - 1, second = (random >> 8 & 0xFF) / 127.5 - 1;
+		return m_common[y][x] + (0.3 + 1.8 * first) * m_middle[y][x] + 2 * second * m_across[y][x];
+	}
 };
 
 // Snow lies on the parts of a tile that stand out from what is around them, such as blades of grass and the edges of planks
 // and stones. The gaps between them keep their colors, and so does what is smooth, such as water.
-inline void CoverTile(d2::Tile& tile, const SnowColors& colors) {
+inline void CoverTile(d2::Tile& tile, const SnowColors& colors, double ground) {
 	constexpr int RADIUS = 5, MAX_SIZE = 2048;
 	const bool    tree   = tile.orientation == d2::TILE_TREE;
 	if (!tree && tile.orientation != d2::TILE_FLOOR && tile.orientation != d2::TILE_ROOF) return;
@@ -255,13 +270,14 @@ inline void CoverTile(d2::Tile& tile, const SnowColors& colors) {
 	ForEachPixel(tile, [&](int, int, uint8_t color) { seed = seed * 31 + color; });
 	seed = Scatter(seed);
 	ForEachPixel(tile, [&](int x, int y, uint8_t& color) {
-		const double drift = drifts.At(x, y, seed);
+		const int tileX = x, tileY = y;
 		x -= left, y -= top;
 		const double wide   = roughness(x, y, RADIUS), detail = std::min(wide, 1.5 * roughness(x, y, 2));  // the narrow one finds the edge of the water
 		const double height = std::clamp((mean(x, y, 1) - mean(x, y, RADIUS)) / (wide * 0.6 + 1), -2.0, 2.0);
+		const double drift  = drifts.At(tileX, tileY, seed, ground, height);
 		// Trees, and things with strong lines such as bridges and paved ground, keep more of their color.
 		const double plain  = 1 - 0.5 * std::clamp((wide - 5) / 6, 0.0, 1.0);
-		const double depth  = tree ? 0.4 * height - 0.05 : (0.1 + 0.66 * drift) * plain + 0.14 * height;
+		const double depth  = tree ? 0.4 * height - 0.05 : drift * (0.78 * plain + 0.14 * height);
 		const double amount = std::clamp(depth, 0.0, 1.0) * std::clamp((detail - smooth) / 2, 0.0, 1.0);
 		color = colors.covered[std::lround(amount * (SNOW_LEVELS - 1))][color];
 	});
@@ -269,14 +285,15 @@ inline void CoverTile(d2::Tile& tile, const SnowColors& colors) {
 
 class ChristmasTheme {
 public:
-	bool enabled = true;
+	bool   enabled = true;
+	double ground  = 0.35;  // the part of the ground with snow
 
 	// Call it after the game loads the pixels of a tile.
 	void OnTileLoaded(const d2::TileApi& game, d2::Tile* tile) {
 		if (!enabled || !tile) return;
 		const auto name = TileSetName(tile->path);
 		if (!IsOutdoorTileSet(name)) return;
-		if (const auto* colors = GetColors(game, PaletteName(name))) CoverTile(*tile, *colors);
+		if (const auto* colors = GetColors(game, PaletteName(name))) CoverTile(*tile, *colors, ground);
 	}
 
 	static void Draw(const d2::DrawApi& draw, bool outdoors, uint32_t now) {

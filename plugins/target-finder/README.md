@@ -98,9 +98,11 @@ It compares a weapon only with one of the same kind. Potions, scrolls, keys and 
 
 ### Christmas theme
 
-Snow falls in the outdoor areas and lies in drifts on their ground, roofs and trees. Between the drifts, the ground keeps its
+Snow falls in the outdoor areas and lies in patches on their ground, roofs and trees. Between the patches, the ground keeps its
 colors, and bridges and paved ground get less snow. A string of lights hangs at the top of the screen, and snow lies on the
 bar at the bottom. Water, walls, caves and dungeons stay as they are.
+
+`ground=35` in the section `[christmas]` of `target-finder.ini` is the part of the ground with snow, from 0 to 100.
 
 `enabled=0` in the section `[christmas]` of `target-finder.ini` turns the theme off. Ctrl + F10 turns it on or off during the
 game, but the game keeps the ground that it has already loaded until you restart it.

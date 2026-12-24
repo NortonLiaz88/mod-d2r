@@ -458,6 +458,7 @@ void ReadSettings() {
 	g_auto           = GetPrivateProfileIntW(L"reveal", L"automatic", 0, path) != 0;
 
 	g_christmas.enabled = GetPrivateProfileIntW(L"christmas", L"enabled", 1, path) != 0;
+	g_christmas.ground  = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"christmas", L"ground", 35, path)), 0, 100) / 100.0;
 
 	auto&      potions = g_potions.settings;
 	const auto read    = [&](const wchar_t* name, int fallback) { return static_cast<int>(GetPrivateProfileIntW(L"potions", name, fallback, path)); };
