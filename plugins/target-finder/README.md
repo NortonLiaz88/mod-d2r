@@ -4,9 +4,12 @@ A plugin for the original Diablo II: Lord of Destruction, version 1.14d, in sing
 
 It reveals the whole automap of the area where you are, with its exits, waypoint, chests and quest objects.
 It also lets you pick a target in that area, or an important area of the act, and follow an arrow to it.
+It organizes your potions: it fills the belt, picks up the ones you need, and does not let you waste them.
+It also picks up gold, organizes the backpack, and says which items to wear, put in the cube, keep or sell.
 
-Revealing the map, the arrow, the routes to other areas and the way on foot work in the running game. The marked points
-pass their tests with a fake game, but have not been tested in a running game yet.
+Revealing the map, the arrow, the routes to other areas, the way on foot, the potions, the gold and the backpack
+work in the running game. The marked points, the item hints and the replacement of weak potions pass their
+tests with a fake game, but have not been tested in a running game yet.
 
 ## Install
 
@@ -26,6 +29,9 @@ To uninstall, delete both files.
 | Ctrl + F9 | Go to the next important area of the act, in the order of the story |
 | Middle mouse button | Mark the point under the mouse on the open automap |
 | Shift + F9 | Hide the arrow |
+| F10 | Show or hide the item hints |
+| Shift + F11 | Organize the backpack |
+| Ctrl + F11 | Turn the potion and gold organizer on or off |
 
 The targets come in this order: quest objects, exits, waypoint, bosses with a fixed place, special chests.
 In each group, the first one is the closest to where you were when you first pressed the key in that area.
@@ -38,17 +44,72 @@ On the way to another area, the arrow points at the exit that leads there and sh
 last area it points at the quest object or the boss, if the map places one. The way does not use waypoints or portals that
 open during the game, so Canyon of the Magi and the temple of Nihlathak are not reachable from their towns.
 
-`target-finder.ini` changes the keys, turns off the marks, or reveals each area when you enter it.
+### Potions
+
+The screen shows how many potions you carry, above your life, for example `Life 8/10  Mana 10/10  Rejuvenation 2/4`.
+The organizer never drinks for you. It does four things:
+
+- **Fills the belt** with the potions of the backpack, the weakest first. The first two columns are for life and the last
+  two for mana. A potion in the wrong column goes to the right one, or to the backpack.
+- **Picks up potions** that are very close to you, until you carry the number in `target-finder.ini`. It takes the strongest
+  first, and leaves the ones that you dropped. It does not pick up in towns.
+- **Replaces a weak potion.** When you already carry that number and a stronger potion is very close to you, it drops your
+  weakest one of the same type and takes the strong one. It waits while a monster is within about 20 steps, and while you
+  hold a mouse button. `replace=0` in `target-finder.ini` turns this off.
+- **Keeps a potion that you do not need.** With 95% of your life or more, the key of a life potion does nothing. The same
+  goes for mana. A rejuvenation potion is kept only when both are full. Potions for the mercenary are never stopped.
+
+It waits while you hold an item, or while the inventory, the stash, a shop, a conversation or the menu is open.
+The game picks the column for a potion from the ground, and the organizer corrects it right after. For that, the potion
+passes through the cursor for a moment, so it waits until you release the mouse buttons.
+Rejuvenation potions have no column, so they stay in the backpack. The line `columns` in `target-finder.ini` changes this.
+Scrolls and other items in the belt stay where they are, and no potion goes to their column.
+
+### Gold
+
+Outside of towns, the plugin picks up the gold that is very close to you, until you carry the most that your level allows.
+The character does not walk to it by itself. `pick_up=0` in the section `[gold]` of `target-finder.ini` turns it off.
+
+### Backpack
+
+Shift + F11 moves the items of the backpack so that the free squares are together, and large items fit. It works with the
+inventory open or closed. Each item passes through the cursor for a moment, and the plugin ignores your clicks during
+that moment, so use it when no monster is near. If you hold a mouse button, it waits.
+A charm has no effect while it moves. If the backpack is as good as the plugin can make it, nothing moves.
+
+### Item hints
+
+F10 turns the hints on. While the inventory is open, each item of the backpack has a colored frame, and a list on the left
+half of the screen says why. The list hides when another panel, such as the stash, is open there. The plugin only shows
+hints: it does not move or sell any item.
+
+| Frame | Group | Items |
+| --- | --- | --- |
+| Green | Wear | You can use it now, and it is better than the item in use. The list shows what you win and lose |
+| Blue | Cube | You have the three equal gems, runes or potions that the Horadric Cube upgrades, counting the stash and the cube |
+| Purple | Identify first | Its attributes are not known yet |
+| Gold | Keep | Unique, set and crafted items, gems, runes, jewels, charms, plain items with sockets, and good magic and rare items |
+| Red | Sell | The other weapons, armor and jewelry, with the price that a merchant pays |
+
+The plugin compares items by their defense or damage and by a sum of their attributes, so it does not know your build.
+It compares a weapon only with one of the same kind. Potions, scrolls, keys and quest items have no frame.
+
+### Settings
+
+`target-finder.ini` changes the keys, the columns and the number of potions, turns off the marks, or reveals each area when you enter it.
 
 If something goes wrong, `target-finder.log`, in the same folder, says what happened.
 
 ## How it works
 
 `Game.exe` loads `version.dll` from its own folder before the one in Windows. The plugin passes the original functions on to
-Windows, and changes no file of the game. In memory, it replaces two things: the pointer to `PeekMessageA`, to run once in
-each turn of the main loop, and one call in the function that draws a frame, to draw the arrow under the game's panels.
+Windows, and changes no file of the game. In memory, it replaces the pointer to `PeekMessageA`, to run once in
+each turn of the main loop, two calls in the function that draws a frame, to draw the arrow under the game's panels and the
+item hints over them, and two calls made just before the game uses an item, to keep the potions that you do not need.
 
-It turns itself off if `Game.exe` is not version 1.14d, and it never reveals the map or lists targets in a network game.
+To move or pick up an item, it sends the same command as your click, so the game applies its own rules.
+
+It turns itself off if `Game.exe` is not version 1.14d, and it does nothing in a network game.
 
 The addresses in `src/game.h` were checked in the disassembly of `Game.exe` 1.14.3.71.
 Most were first found in [d2bs](https://github.com/noah-/d2bs/blob/master/D2Ptrs.h).

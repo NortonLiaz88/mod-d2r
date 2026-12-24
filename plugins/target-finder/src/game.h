@@ -54,11 +54,17 @@ struct Collision {  // which subtiles of a room block the way
 	const uint16_t* flags;
 };
 
+struct Unit;
+
 struct Room1 {  // a loaded room
-	uint32_t   unknown0[4];
+	Room1**    neighbors;  // the loaded rooms around this one, and itself
+	uint32_t   unknown4[3];
 	Room2*     room2;
 	uint32_t   unknown14[3];
 	Collision* collision;
+	uint32_t   neighborCount;
+	uint32_t   unknown28[19];
+	Unit*      firstUnit;
 };
 
 struct Level {
@@ -89,8 +95,34 @@ struct LayerInfo {  // a row of leveldefs
 	uint32_t layer;
 };
 
-struct Unit;
+struct ItemGrid {  // the squares of one part of an inventory
+	uint32_t unknown0[2];
+	uint8_t  width, height;
+	Unit**   items;  // one for each square; null is a free square
+};
 
+struct Inventory {
+	uint32_t  unknown0[5];
+	ItemGrid* grids;
+	int32_t   gridCount;
+};
+
+struct Unit {  // a character, monster, object or item
+	uint32_t   type;
+	uint32_t   row;  // of the table for its type
+	uint32_t   unknown8;
+	uint32_t   id;
+	uint32_t   mode;
+	uint32_t   unknown14[19];
+	Inventory* inventory;
+	uint32_t   unknown64[33];
+	Unit*      nextInRoom;
+};
+
+static_assert(offsetof(Unit, id) == 0x0C && offsetof(Unit, mode) == 0x10);
+static_assert(offsetof(Unit, inventory) == 0x60 && offsetof(Unit, nextInRoom) == 0xE8);
+static_assert(offsetof(Inventory, grids) == 0x14 && offsetof(Inventory, gridCount) == 0x18);
+static_assert(offsetof(ItemGrid, width) == 8 && offsetof(ItemGrid, items) == 0x0C && sizeof(ItemGrid) == 0x10);
 static_assert(offsetof(PresetUnit, type) == 0x14 && offsetof(PresetUnit, y) == 0x18);
 static_assert(offsetof(Room2, next) == 0x24 && offsetof(Room2, room1) == 0x30 && offsetof(Room2, x) == 0x34);
 static_assert(offsetof(Room2, level) == 0x58 && offsetof(Room2, presets) == 0x5C);
@@ -98,6 +130,7 @@ static_assert(offsetof(Room2, neighbors) == 0x08 && offsetof(Room2, neighborCoun
 static_assert(offsetof(Room2, loads) == 0x0E);
 static_assert(offsetof(RoomTile, warp) == 0x10 && offsetof(Collision, flags) == 0x20);
 static_assert(offsetof(Room1, room2) == 0x10 && offsetof(Room1, collision) == 0x20);
+static_assert(offsetof(Room1, neighborCount) == 0x24 && offsetof(Room1, firstUnit) == 0x74);
 static_assert(offsetof(Level, firstRoom) == 0x10 && offsetof(Level, number) == 0x1D0);
 static_assert(offsetof(AutomapCell, icon) == 4 && offsetof(AutomapCell, x) == 6 && offsetof(AutomapCell, y) == 8);
 static_assert(offsetof(AutomapLayer, objects) == 0x10 && offsetof(LayerInfo, layer) == 8);
@@ -117,6 +150,33 @@ constexpr uint32_t LAST_OFFLINE_MODE    = 1;      // 0 and 1 are single player; 
 // a row of superuniques.txt or, after those, a row of monplace.txt.
 constexpr size_t MONSTERS = 0xA78, MONSTER_COUNT = 0xA80, MONSTER_SIZE = 0x1A8, MONSTER_TITLE = 6;
 constexpr size_t SUPER_UNIQUES = 0xAD4, SUPER_UNIQUE_COUNT = 0xADC, SUPER_UNIQUE_SIZE = 0x34, SUPER_UNIQUE_TITLE = 2;
+
+constexpr uint32_t UNIT_MONSTER = 1, UNIT_ITEM = 4;  // townspeople and mercenaries are monsters too
+constexpr uint32_t MONSTER_DYING = 0, MONSTER_DEAD = 12;  // modes of a monster
+constexpr int      ALIGNMENT_GOOD = 2;                     // the mercenary and the summoned creatures
+constexpr uint32_t ITEM_STORED = 0, ITEM_ON_GROUND = 3;  // modes of an item
+constexpr uint8_t  PAGE_BACKPACK    = 0;
+constexpr int      BACKPACK_GRID    = 2;  // in Inventory::grids
+constexpr int      BELT_SLOTS = 16, BELT_COLUMNS = 4;
+constexpr int      STAT_LIFE = 6, STAT_MANA = 8, STAT_GOLD = 14;
+constexpr uint8_t  PAGE_CUBE = 3, PAGE_STASH = 4;
+constexpr uint32_t COMMAND_PICK_UP     = 0x16;  // unit type, unit id, 0 for the belt or backpack
+constexpr uint32_t COMMAND_MOVE_TO_BELT = 0x63;  // unit id
+constexpr uint32_t COMMAND_HOLD_FROM_BELT     = 0x24;  // unit id; the item goes to the cursor
+constexpr uint32_t COMMAND_HOLD_FROM_BACKPACK = 0x19;  // unit id
+constexpr uint32_t COMMAND_PLACE_IN_BELT      = 0x23;  // unit id, slot
+constexpr uint32_t COMMAND_PLACE_IN_BACKPACK  = 0x18;  // unit id, column, row, page
+constexpr uint32_t COMMAND_DROP               = 0x17;  // unit id; from the cursor to the ground
+constexpr int      BODY_BELT      = 8;  // the place of the worn belt
+constexpr uint32_t NO_BELT        = 2;  // the row of belts.txt for a character without a belt
+constexpr uint32_t BLOCKS_PICKING_UP = 0x804;  // the flags of Collision that the game tests before it picks up an item
+constexpr int      PICK_UP_DISTANCE  = 4;      // in subtiles; from farther away, the game makes the character walk
+// Panels that are open when their value is not 0: inventory, conversation, menu, shop, waypoint, trade, stash and cube.
+constexpr int PANEL_INVENTORY = 0x01;
+constexpr int PANELS[] = { PANEL_INVENTORY, 0x08, 0x09, 0x0C, 0x14, 0x17, 0x19, 0x1A };
+
+// The ones that cover the left half of the screen: character, conversation, shop, quests, waypoint, party, trade, stash, cube and mercenary.
+constexpr int LEFT_PANELS[] = { 0x02, 0x08, 0x0C, 0x0F, 0x14, 0x16, 0x17, 0x19, 0x1A, 0x24 };
 
 // Everything the plugin reads or calls in the game. Tests replace it with a small fake game.
 struct Api {
@@ -153,6 +213,60 @@ struct DrawApi {
 	RECT* automapArea;
 };
 
+struct BeltRow {  // a row of belts.txt
+	uint32_t unknown0;
+	uint8_t  slotCount;
+	uint8_t  unknown5[259];
+};
+
+static_assert(sizeof(BeltRow) == 0x108);
+
+// What the plugin uses to read and move items.
+struct ItemApi {
+	Unit*(__stdcall* getCursorItem)(Inventory*);
+	Unit*(__stdcall* getFirstItem)(Inventory*);
+	Unit*(__stdcall* getNextItem)(Unit*);
+	uint8_t(__stdcall* getPage)(Unit*);   // where a stored item is
+	uint32_t(__stdcall* getCode)(Unit*);  // the code of the item in weapons.txt, armor.txt or misc.txt
+	Unit*(__stdcall* getBeltItem)(Inventory*, int slot);
+	int(__stdcall* findBeltSlot)(Inventory*, Unit*, int* slot);  // returns 0 when the belt has no place for the item
+	int(__stdcall* getMaxLife)(Unit*);
+	int(__stdcall* getMaxMana)(Unit*);
+	int(__stdcall* getStat)(Unit*, int stat, int layer);
+	int(__stdcall* getDistance)(Unit*, Unit*);
+	int(__stdcall* isBlocked)(Unit*, Unit*, uint32_t flags);
+	int(__fastcall* isBusy)(Unit*);  // the game is already using this item
+	void(__fastcall* sendId)(uint32_t command, uint32_t id);
+	void(__fastcall* sendUnit)(uint32_t command, uint32_t type, uint32_t id, uint32_t option);
+	const uint32_t* panels;
+	void(__fastcall* sendIdAndSlot)(uint32_t command, uint32_t id, uint32_t slot);
+	void(__fastcall* sendIdAndPlace)(uint32_t command, uint32_t id, uint32_t x, uint32_t y, uint32_t page);
+	Unit*(__stdcall* getWornItem)(Inventory*, int place);
+	uint32_t(__stdcall* getBeltType)(Unit*);  // the row of belts.txt for a belt
+	void(__stdcall* getBeltRow)(uint32_t type, int wideScreen, BeltRow* row);
+	int(__stdcall* getGoldLimit)(Unit*);  // the most gold that the character can carry
+	int(__stdcall* getAlignment)(Unit*);  // of a monster
+};
+
+struct QuestLog {
+	const uint8_t* flags;
+};
+
+// What the item hints use, besides ItemApi.
+struct HintApi {
+	uint32_t(__stdcall* getQuality)(Unit*);
+	uint32_t(__stdcall* getFlags)(Unit*, uint32_t mask, int line, const char* file);
+	uint32_t(__stdcall* getType)(Unit*);         // the row of itemtypes.txt
+	int(__stdcall* isType)(Unit*, int type);     // also true for the types that include it
+	const uint8_t*(__stdcall* getItemRow)(uint32_t row);
+	void(__stdcall* getBodyPlaces)(Unit*, uint8_t* first, uint8_t* second);
+	int(__stdcall* canWear)(Unit* item, Unit* player, int alreadyWorn, int* strength, int* dexterity, int* level);
+	int(__stdcall* getPrice)(Unit* player, Unit* item, int difficulty, const QuestLog* quests, uint32_t merchant, int kind);
+	void(__fastcall* getName)(Unit*, wchar_t* text, int size);
+	void(__stdcall* box)(int x1, int y1, int x2, int y2, int paletteColor, int alpha);
+	const uint8_t* difficulty;
+};
+
 // The first bytes of each function. If they differ, this is another version of the game.
 struct Check {
 	uint32_t offset;
@@ -182,6 +296,42 @@ constexpr Check CHECKS[] = {
 	{ 0x05AFC0, { 0xA1, 0x0C, 0x52, 0x7A, 0x00, 0x2B, 0x05, 0x14, 0x52, 0x7A, 0x00, 0xC3 } },
 	{ 0x05AFD0, { 0xA1, 0x08, 0x52, 0x7A, 0x00, 0x83, 0xC0, 0xF8, 0xC3, 0xCC, 0xCC, 0xCC } },
 	{ 0x056FAA, { 0xE8, 0x61, 0xE5, 0xFF, 0xFF, 0xE8, 0x8C, 0xC3, 0x03, 0x00, 0x39, 0x1D } },
+	{ 0x23C1E0, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x08, 0x85, 0xC0, 0x75, 0x06, 0x33, 0xC0 } },
+	{ 0x23B2C0, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x08, 0x85, 0xC0, 0x75, 0x06, 0x33, 0xC0 } },
+	{ 0x23DFA0, { 0x55, 0x8B, 0xEC, 0x8B, 0x4D, 0x08, 0x85, 0xC9, 0x75, 0x06, 0x33, 0xC0 } },
+	{ 0x228250, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x08, 0x85, 0xC0, 0x74, 0x13, 0x83, 0x38 } },
+	{ 0x228590, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x08, 0x85, 0xC0, 0x75, 0x1F, 0x68, 0x1A } },
+	{ 0x23C7F0, { 0x55, 0x8B, 0xEC, 0x57, 0x8B, 0x7D, 0x08, 0x85, 0xFF, 0x74, 0x2E, 0x81 } },
+	{ 0x23C600, { 0x55, 0x8B, 0xEC, 0x81, 0xEC, 0x18, 0x01, 0x00, 0x00, 0xA1, 0xE0, 0x9D } },
+	{ 0x225D10, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x08, 0x85, 0xC0, 0x75, 0x04, 0x5D, 0xC2 } },
+	{ 0x225D60, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x08, 0x85, 0xC0, 0x75, 0x04, 0x5D, 0xC2 } },
+	{ 0x225480, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x08, 0x85, 0xC0, 0x75, 0x04, 0x5D, 0xC2 } },
+	{ 0x241530, { 0x55, 0x8B, 0xEC, 0x53, 0x56, 0x57, 0x8B, 0x7D, 0x0C, 0x8B, 0x07, 0x83 } },
+	{ 0x222B50, { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x14, 0x53, 0x56, 0x8B, 0x75, 0x08, 0x33 } },
+	{ 0x0C2240, { 0x6A, 0x02, 0x51, 0xE8, 0x18, 0x35, 0x16, 0x00, 0x85, 0xC0, 0x74, 0x06 } },
+	{ 0x078680, { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x08, 0x57, 0x8D, 0x45, 0xF8, 0x50, 0xBF } },
+	{ 0x0786D0, { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x10, 0x8B, 0x45, 0x08, 0x57, 0x89, 0x55 } },
+	{ 0x0786A0, { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x0C, 0x8B, 0x45, 0x08, 0x57, 0x88, 0x4D } },
+	{ 0x078700, { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x14, 0x8B, 0x45, 0x08, 0x57, 0x89, 0x45 } },
+	{ 0x23BDE0, { 0x55, 0x8B, 0xEC, 0x57, 0x8B, 0x7D, 0x08, 0x85, 0xFF, 0x75, 0x07, 0x33 } },
+	{ 0x221ED0, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x08, 0x85, 0xC0, 0x74, 0x05, 0x83, 0x38 } },
+	{ 0x260CB0, { 0x55, 0x8B, 0xEC, 0x8B, 0x4D, 0x08, 0x8B, 0x15, 0xF8, 0xD4, 0x96, 0x00 } },
+	{ 0x222E70, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x08, 0x6A, 0x00, 0x6A, 0x0C, 0x50, 0xE8 } },
+	{ 0x2259B0, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x08, 0x85, 0xC0, 0x75, 0x06, 0x33, 0xC0 } },
+	{ 0x227E70, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x08, 0x85, 0xC0, 0x74, 0x12, 0x83, 0x38 } },
+	{ 0x2280A0, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x08, 0x85, 0xC0, 0x74, 0x16, 0x83, 0x38 } },
+	{ 0x229BB0, { 0x55, 0x8B, 0xEC, 0x53, 0x8B, 0x5D, 0x08, 0x85, 0xDB, 0x75, 0x07, 0x33 } },
+	{ 0x2335F0, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x08, 0x3B, 0x05, 0x58, 0xCA, 0x96, 0x00 } },
+	{ 0x22EAF0, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x14, 0x83, 0xEC, 0x1C, 0x53, 0x33, 0xDB } },
+	{ 0x22EA80, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x08, 0x85, 0xC0, 0x74, 0x53, 0x83, 0x38 } },
+	{ 0x22FDC0, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x1C, 0x8B, 0x4D, 0x18, 0x8B, 0x55, 0x14 } },
+	{ 0x08C060, { 0x55, 0x8B, 0xEC, 0xB8, 0xD8, 0x1B, 0x00, 0x00, 0xE8, 0x43, 0x71, 0x1F } },
+	{ 0x0F6300, { 0x55, 0x8B, 0xEC, 0x8B, 0x4D, 0x08, 0x56, 0x8B, 0x75, 0x10, 0x3B, 0xF1 } },
+	{ 0x22B400, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x08, 0x85, 0xC0, 0x75, 0x1F, 0x68, 0x7D } },
+	{ 0x04DCD0, { 0xA0, 0x0C, 0x06, 0x7A, 0x00, 0xC3, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC } },
+	{ 0x057037, { 0xE8, 0x34, 0xC4, 0xFF, 0xFF, 0x39, 0x1D, 0xD0, 0x27, 0x7A, 0x00, 0x74 } },
+	{ 0x098B3B, { 0xE8, 0x00, 0x97, 0x02, 0x00, 0x85, 0xC0, 0x0F, 0x85, 0xAC, 0x00, 0x00 } },
+	{ 0x0878AE, { 0xE8, 0x8D, 0xA9, 0x03, 0x00, 0x85, 0xC0, 0x0F, 0x85, 0xBB, 0x00, 0x00 } },
 };
 
 constexpr uint32_t IMAGE_TIMESTAMP      = 0x574DDFBC;
@@ -189,6 +339,11 @@ constexpr uint32_t PEEK_MESSAGE_IMPORT  = 0x2CC480;  // where Game.exe keeps the
 constexpr uint32_t MAIN_LOOP_RETURN     = 0x051BD2;  // the call from the main loop, between two game steps
 constexpr uint32_t DRAW_CALL            = 0x056FAA;  // a call made in each frame after the automap and before the panels
 constexpr uint32_t DRAW_CALL_TARGET     = 0x055510;
+constexpr uint32_t PANEL_DRAW_CALL        = 0x057037;  // a call made in each frame after the inventory
+constexpr uint32_t PANEL_DRAW_CALL_TARGET = 0x053470;
+// Two calls of isBusy, made just before the game uses an item. When it returns 1, the game does nothing.
+constexpr uint32_t USE_FROM_BELT_CALL     = 0x098B3B;  // here ebx is not 0 when the item is for the mercenary
+constexpr uint32_t USE_FROM_BACKPACK_CALL = 0x0878AE;
 
 inline auto LoadApi(uintptr_t base) -> Api {
 	const auto at = [base]<typename T>(T& target, uint32_t offset) { target = reinterpret_cast<T>(base + offset); };
@@ -230,6 +385,52 @@ inline auto LoadDrawApi(uintptr_t base) -> DrawApi {
 	at(api.automapX, 0x3A5198);
 	at(api.automapY, 0x3A519C);
 	at(api.automapArea, 0x3A51C8);
+	return api;
+}
+
+inline auto LoadItemApi(uintptr_t base) -> ItemApi {
+	const auto at = [base]<typename T>(T& target, uint32_t offset) { target = reinterpret_cast<T>(base + offset); };
+	ItemApi  api {};
+	at(api.getCursorItem, 0x23C1E0);
+	at(api.getFirstItem, 0x23B2C0);
+	at(api.getNextItem, 0x23DFA0);
+	at(api.getPage, 0x228250);
+	at(api.getCode, 0x228590);
+	at(api.getBeltItem, 0x23C7F0);
+	at(api.findBeltSlot, 0x23C600);
+	at(api.getMaxLife, 0x225D10);
+	at(api.getMaxMana, 0x225D60);
+	at(api.getStat, 0x225480);
+	at(api.getDistance, 0x241530);
+	at(api.isBlocked, 0x222B50);
+	at(api.isBusy, 0x0C2240);
+	at(api.sendId, 0x078680);
+	at(api.sendUnit, 0x0786D0);
+	at(api.panels, 0x3A27C0);
+	at(api.sendIdAndSlot, 0x0786A0);
+	at(api.sendIdAndPlace, 0x078700);
+	at(api.getWornItem, 0x23BDE0);
+	at(api.getBeltType, 0x221ED0);
+	at(api.getBeltRow, 0x260CB0);
+	at(api.getGoldLimit, 0x222E70);
+	at(api.getAlignment, 0x2259B0);
+	return api;
+}
+
+inline auto LoadHintApi(uintptr_t base) -> HintApi {
+	const auto at = [base]<typename T>(T& target, uint32_t offset) { target = reinterpret_cast<T>(base + offset); };
+	HintApi    api {};
+	at(api.getQuality, 0x227E70);
+	at(api.getFlags, 0x2280A0);
+	at(api.getType, 0x22B400);
+	at(api.isType, 0x229BB0);
+	at(api.getItemRow, 0x2335F0);
+	at(api.getBodyPlaces, 0x22EA80);
+	at(api.canWear, 0x22EAF0);
+	at(api.getPrice, 0x22FDC0);
+	at(api.getName, 0x08C060);
+	at(api.box, 0x0F6300);
+	at(api.difficulty, 0x3A060C);
 	return api;
 }
 
