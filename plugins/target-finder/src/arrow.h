@@ -3,21 +3,14 @@
 #include "targets.h"
 
 #include <cmath>
+#include <utility>
 
 namespace target_finder {
-
-struct Point {
-	int x, y;
-};
 
 // The world in pixels, before the camera moves it. x and y are in subtiles.
 inline auto WorldToPixels(int x, int y) -> Point { return { (x - y) * 16, (x + y) * 8 }; }
 
 inline auto PixelsToWorld(int x, int y) -> Point { return { (x / 16 + y / 8) / 2, (y / 8 - x / 16) / 2 }; }
-
-inline auto DistanceInMeters(Point from, Point to) -> int {
-	return static_cast<int>(std::lround(std::hypot(to.x - from.x, to.y - from.y) * 0.61));
-}
 
 // Cuts the line to the part inside the area. Returns false when nothing is left.
 inline auto ClipLine(Point& from, Point& to, const RECT& area) -> bool {
@@ -93,49 +86,70 @@ inline auto AutomapToWorld(const d2::DrawApi& draw, Point screen) -> Point {
 	return PixelsToWorld((screen.x - 8 + *draw.automapX) * *draw.automapScale, (screen.y + 8 + *draw.automapY) * *draw.automapScale);
 }
 
-inline void DrawOnAutomap(const d2::DrawApi& draw, Point player, Point target, int color) {
+inline void DrawOnAutomap(const d2::DrawApi& draw, const std::vector<Point>& pixels, int color) {
 	if (*draw.automapOn == 0 || *draw.automapScale <= 0) return;
-	const auto place = [&](Point pixels) {
-		return Point { pixels.x / *draw.automapScale - *draw.automapX + 8, pixels.y / *draw.automapScale - *draw.automapY - 8 };
+	const auto place = [&](Point pixel) {
+		return Point { pixel.x / *draw.automapScale - *draw.automapX + 8, pixel.y / *draw.automapScale - *draw.automapY - 8 };
 	};
 	RECT area   = *draw.automapArea;
 	area.left   = std::max(area.left, 0L);
 	area.top    = std::max(area.top, 0L);
 	area.right  = std::min(area.right, static_cast<LONG>(*draw.screenWidth - 1));
 	area.bottom = std::min(area.bottom, static_cast<LONG>(*draw.screenHeight - 1));
-	const Point end  = place(target);
-	Point       from = place(player), to = end;
-	if (ClipLine(from, to, area)) draw.line(from.x, from.y, to.x, to.y, color, 0xFF);
-	if (end.x - 4 < area.left || end.x + 4 > area.right || end.y - 4 < area.top || end.y + 4 > area.bottom) return;
-	draw.line(end.x - 4, end.y, end.x, end.y - 4, color, 0xFF);
-	draw.line(end.x, end.y - 4, end.x + 4, end.y, color, 0xFF);
-	draw.line(end.x + 4, end.y, end.x, end.y + 4, color, 0xFF);
-	draw.line(end.x, end.y + 4, end.x - 4, end.y, color, 0xFF);
+	const auto line = [&](Point from, Point to, int lineColor) {
+		if (ClipLine(from, to, area)) draw.line(from.x, from.y, to.x, to.y, lineColor, 0xFF);
+	};
+	// The dark line below makes the way visible on the parchment.
+	for (const auto& [offset, lineColor] : { std::pair { 1, OUTLINE }, std::pair { 0, color } }) {
+		for (size_t i = 1; i < pixels.size(); ++i) {
+			const auto from = place(pixels[i - 1]), to = place(pixels[i]);
+			line({ from.x, from.y + offset }, { to.x, to.y + offset }, lineColor);
+		}
+	}
+	const Point end = place(pixels.back());
+	line({ end.x - 4, end.y }, { end.x, end.y - 4 }, color);
+	line({ end.x, end.y - 4 }, { end.x + 4, end.y }, color);
+	line({ end.x + 4, end.y }, { end.x, end.y + 4 }, color);
+	line({ end.x, end.y + 4 }, { end.x - 4, end.y }, color);
 }
 
-// The destination is the area at the end of the route, or null.
-inline void DrawTarget(const d2::DrawApi& draw, d2::Unit* player, const Target& target, const wchar_t* destination = nullptr) {
+constexpr double AIM_DISTANCE = 5;  // the arrow ignores turns that are closer than this, in meters
+
+// The path is the way on foot. Without one, everything points in a straight line.
+// The note goes below the name of the target, or is null.
+inline void DrawTarget(const d2::DrawApi& draw, d2::Unit* player, const Target& target, const Path& path, const wchar_t* note = nullptr) {
 	const Point   from  = { draw.unitX(player), draw.unitY(player) };
 	const Point   to    = WorldToPixels(target.x, target.y);
+	const Point   here  = PixelsToWorld(from.x, from.y);
 	const int     color = COLOR_BY_KIND[target.kind];
 	const Painter painter(draw);
-	DrawOnAutomap(draw, from, to, color);
 
-	wchar_t label[80];
-	swprintf(label, std::size(label), L"%ls  %d m", target.name, DistanceInMeters(PixelsToWorld(from.x, from.y), { target.x, target.y }));
+	std::vector<Point> pixels { from };
+	Point              aim = to;
+	for (size_t i = 1; i < path.corners.size(); ++i) pixels.push_back(WorldToPixels(path.corners[i].x, path.corners[i].y));
+	for (size_t i = 1; i < path.corners.size(); ++i) {
+		aim = pixels[i];
+		if (DistanceInMeters(here, path.corners[i]) >= AIM_DISTANCE) break;
+	}
+	if (pixels.size() == 1) pixels.push_back(to);
+	DrawOnAutomap(draw, pixels, color);
+
+	const double straight = DistanceInMeters(here, { target.x, target.y });
+	const double meters   = path.corners.empty() ? straight : path.meters;
+	wchar_t      label[80];
+	swprintf(label, std::size(label), L"%ls  %d m", target.name, static_cast<int>(std::lround(meters)));
 	const auto drawLabels = [&](Point position, bool above) {
-		if (!destination) return painter.Label(label, position);
-		wchar_t route[80];
-		swprintf(route, std::size(route), L"to %ls", destination);
+		if (!note) return painter.Label(label, position);
 		if (above) position.y -= LINE_HEIGHT;
 		painter.Label(label, position);
-		painter.Label(route, { position.x, position.y + LINE_HEIGHT });
+		painter.Label(note, { position.x, position.y + LINE_HEIGHT });
 	};
-	const Point  camera = { draw.cameraX(), draw.cameraY() };
-	const double dx = to.x - from.x, dy = to.y - from.y;
-	const double reach = std::hypot(dx / RADIUS_X, dy / RADIUS_Y);  // 1 on the ellipse
-	if (reach <= 1.3) {
-		// The target is close: point down at it.
+	const auto   ellipse = [&](Point point) { return std::hypot(static_cast<double>(point.x - from.x) / RADIUS_X, static_cast<double>(point.y - from.y) / RADIUS_Y); };
+	const Point  camera  = { draw.cameraX(), draw.cameraY() };
+	const double dx = aim.x - from.x, dy = aim.y - from.y;
+	const double reach = ellipse(aim);  // 1 on the ellipse
+	// A target behind a wall is near, but the way to it is long.
+	if (reach < 0.01 || (ellipse(to) <= 1.3 && meters <= straight * 1.5 + AIM_DISTANCE)) {
 		const Point tip = { to.x - camera.x, to.y - camera.y - 30 };
 		painter.Arrow(tip, 0, 1, color);
 		drawLabels({ tip.x, tip.y - 38 }, true);

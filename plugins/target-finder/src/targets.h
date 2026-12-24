@@ -1,6 +1,7 @@
 #pragma once
 // Lists the places of the current area that the player may want to reach.
 #include "loaded_room.h"
+#include "walk.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -214,15 +215,19 @@ inline void CollectPassages(const d2::Api& game, const d2::Room2& room, std::vec
 }
 
 // Must run on the game's main thread, between two game steps. Returns the targets in the order of the key.
-inline auto CollectTargets(const d2::Api& game, const d2::Level& level, int playerX, int playerY) -> std::vector<Target> {
+// It also fills the map of the area, because both need every room loaded.
+inline auto CollectTargets(const d2::Api& game, const d2::Level& level, int playerX, int playerY, WalkMap& map) -> std::vector<Target> {
 	std::vector<Target> targets;
 	std::vector<Border> borders;
+	map.Clear();
 	for (auto* room = level.firstRoom; room; room = room->next) {
 		const LoadedRoom loaded(game, *room);
 		if (!room->room1) continue;
 		CollectPresets(game, *room, targets);
 		CollectPassages(game, *room, borders);
+		if (room->room1->collision) map.Add(*room->room1->collision);
 	}
+	map.Finish();
 	for (const auto& border : borders) {
 		Target target { Target::Exit, border.widest.x, border.widest.y, border.level, {} };
 		SetLevelName(game, target);

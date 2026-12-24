@@ -37,8 +37,11 @@ size_t                             g_selected    = 0;      // in g_targets
 bool                               g_choosing    = false;  // the arrow follows the one that the key selected
 target_finder::Target              g_current {};           // where the arrow points
 bool                               g_following   = false;
+target_finder::WalkMap             g_map;                  // of the area g_targetLevel
+target_finder::Guide               g_guide;                // to g_current
 uint32_t                           g_destination = 0;      // the area at the end of the route, or 0
 target_finder::Target              g_destinationName {};
+wchar_t                            g_routeNote[80];
 bool                               g_routeWaiting = false;  // the player entered an area that is not ready
 DWORD                              g_routeStart   = 0;
 void (*g_nextDrawing)()                          = nullptr;  // the function that the game called at this point
@@ -96,14 +99,18 @@ auto CurrentLevel(d2::Unit* player) -> const d2::Level* {
 
 void ForgetTargets() {
 	g_targets.clear();
+	g_map.Clear();
 	g_targetLevel = 0;
 	g_following   = false;
 	g_choosing    = false;
 }
 
 void Follow(const target_finder::Target& target) {
-	g_current   = target;
-	g_following = true;
+	g_current        = target;
+	g_following      = true;
+	const auto start = GetTickCount();
+	g_guide.SetTarget(g_map, { target.x, target.y });
+	Log("following %ls, way found in %lu ms", target.name, GetTickCount() - start);
 }
 
 void PrintWithName(const wchar_t* format, const wchar_t* name, int color) {
@@ -115,7 +122,7 @@ void PrintWithName(const wchar_t* format, const wchar_t* name, int color) {
 void CollectOnce(d2::Unit* player, const d2::Level& level) {
 	if (g_targetLevel == level.number) return;
 	const auto position = target_finder::PixelsToWorld(g_draw.unitX(player), g_draw.unitY(player));
-	g_targets           = target_finder::CollectTargets(g_game, level, position.x, position.y);
+	g_targets           = target_finder::CollectTargets(g_game, level, position.x, position.y, g_map);
 	g_targetLevel       = level.number;
 	Log("area %u: %u targets, player at %d,%d", level.number, static_cast<unsigned>(g_targets.size()), position.x, position.y);
 	for (const auto& target : g_targets) Log("  %ls (kind %d) at %d,%d", target.name, target.kind, target.x, target.y);
@@ -146,6 +153,8 @@ void ContinueRoute(d2::Unit* player, const d2::Level& level) {
 		return;
 	}
 	if (const auto* exit = target_finder::FindExitTowards(g_targets, g_destination)) {
+		const int areas = target_finder::DistancesTo(g_destination)[level.number];
+		swprintf(g_routeNote, std::size(g_routeNote), L"to %ls, %d areas", g_destinationName.name, areas);
 		Follow(*exit);
 		return;
 	}
@@ -162,12 +171,11 @@ void SelectNextDestination(d2::Unit* player, const d2::Level& level) {
 	}
 	g_destinationName.level = g_destination;
 	target_finder::SetLevelName(g_game, g_destinationName);
-	PrintWithName(L"Destination: %ls.", g_destinationName.name, COLOR_GREEN);
 	ContinueRoute(player, level);
 }
 
 // Marks the point of the automap under the mouse.
-void MarkPoint() {
+void MarkPoint(d2::Unit* player, const d2::Level& level) {
 	const HWND window = GetForegroundWindow();
 	POINT      mouse;
 	RECT       client;
@@ -178,6 +186,7 @@ void MarkPoint() {
 	target_finder::Target target { target_finder::Target::Mark, point.x, point.y, 0, L"Mark" };
 	g_destination = 0;
 	g_choosing    = false;
+	CollectOnce(player, level);
 	Follow(target);
 }
 
@@ -187,8 +196,10 @@ void OnDraw() {
 		auto*       player = g_game.getPlayer();
 		const auto* level  = CurrentLevel(player);
 		const bool  onRoute = g_destination != 0 && g_current.level != g_destination;
-		if (level && level->number == g_lastLevel)
-			target_finder::DrawTarget(g_draw, player, g_current, onRoute ? g_destinationName.name : nullptr);
+		if (level && level->number == g_lastLevel) {
+			const auto here = target_finder::PixelsToWorld(g_draw.unitX(player), g_draw.unitY(player));
+			target_finder::DrawTarget(g_draw, player, g_current, g_guide.From(g_map, here), onRoute ? g_routeNote : nullptr);
+		}
 	}
 	g_nextDrawing();
 }
@@ -240,7 +251,7 @@ void OnMainLoop() {
 	} else if (next) {
 		SelectNextTarget(player, *level);
 	} else if (mark) {
-		MarkPoint();
+		MarkPoint(player, *level);
 	}
 	// The map can take long to change, but the route needs only the rooms.
 	if (g_routeWaiting && (target_finder::IsAreaReady(g_game, *level) || GetTickCount() - g_routeStart > 2000)) {

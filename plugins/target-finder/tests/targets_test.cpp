@@ -87,7 +87,8 @@ static void SetPlayer(int x, int y) {
 }
 
 static void TestTargets(const Api& game) {
-	const auto targets = target_finder::CollectTargets(game, g_levels[0], 500, 250);
+	target_finder::WalkMap map;
+	const auto targets = target_finder::CollectTargets(game, g_levels[0], 500, 250, map);
 	CHECK(g_added == g_removed && g_added > 0);
 	CHECK(g_rooms[0].room1 && !g_rooms[1].room1 && !g_rooms[2].room1 && !g_rooms[3].room1);
 	CHECK(targets.size() == 7);
@@ -105,6 +106,7 @@ static void TestTargets(const Api& game) {
 	CHECK(is(4, Target::Boss, L"Rakanishu", 503, 254));
 	CHECK(is(5, Target::Boss, L"Andariel", 560, 280));
 	CHECK(is(6, Target::Chest, L"Special Chest", 505, 255));
+	CHECK(map.IsOpen({ 500, 250 }) && map.IsOpen({ 579, 289 }) && !map.IsOpen({ 500, 289 }) && !map.IsOpen({ 499, 250 }) && !map.IsOpen({ 500, 290 }));
 	CHECK(targets[1].level == 3 && targets[2].level == 9);
 }
 
@@ -119,7 +121,7 @@ static void TestDrawing(const char* file) {
 			SetPlayer(x, y);
 			automapX = g_player.x / 10 - 400;
 			automapY = g_player.y / 10 - 300;
-			target_finder::DrawTarget(draw, nullptr, target);
+			target_finder::DrawTarget(draw, nullptr, target, {});
 			CHECK(g_font == 1 && g_lines > 40);
 			CHECK(g_label.starts_with(L"Cold Plains  ") && g_label.ends_with(L" m"));
 			CHECK(g_labelPosition.x >= 0 && g_labelPosition.y > 0 && g_labelPosition.y < 552);
@@ -127,25 +129,25 @@ static void TestDrawing(const char* file) {
 	}
 	const auto center = [&] { return g_labelPosition.x + TextWidth(g_label.c_str()) / 2; };
 	SetPlayer(600, 300);  // the target is to the right and down
-	target_finder::DrawTarget(draw, nullptr, target);
+	target_finder::DrawTarget(draw, nullptr, target, {});
 	CHECK(g_label == L"Cold Plains  61 m" && center() > 400 && g_labelPosition.y > 300);
 	SetPlayer(700, 400);  // up and to the right
-	target_finder::DrawTarget(draw, nullptr, target);
+	target_finder::DrawTarget(draw, nullptr, target, {});
 	CHECK(center() > 400 && g_labelPosition.y < 300);
 	SetPlayer(700, 300);
-	target_finder::DrawTarget(draw, nullptr, target);
+	target_finder::DrawTarget(draw, nullptr, target, {});
 	CHECK(g_label == L"Cold Plains  0 m" && std::abs(center() - 400) < 8);
-	target_finder::DrawTarget(draw, nullptr, target, L"Den of Evil");
-	CHECK(g_label == L"to Den of Evil");
+	target_finder::DrawTarget(draw, nullptr, target, {}, L"to Den of Evil, 2 areas");
+	CHECK(g_label == L"to Den of Evil, 2 areas");
 	const auto marked = target_finder::AutomapToWorld(draw, { 500, 340 });
 	const auto pixels = target_finder::WorldToPixels(marked.x, marked.y);
 	CHECK(std::abs(pixels.x / scale - automapX + 8 - 500) <= 3 && std::abs(pixels.y / scale - automapY - 8 - 340) <= 3);
 	SetPlayer(700, 300);
-	target_finder::DrawTarget(draw, nullptr, target);
+	target_finder::DrawTarget(draw, nullptr, target, {});
 	const int withMap = g_lines;
 	automapOn         = 0;
 	SetPlayer(700, 300);
-	target_finder::DrawTarget(draw, nullptr, target);
+	target_finder::DrawTarget(draw, nullptr, target, {});
 	CHECK(g_lines < withMap);
 	if (!file) return;
 	automapOn = 1;
@@ -154,12 +156,68 @@ static void TestDrawing(const char* file) {
 		SetPlayer(x, y);
 		automapX = g_player.x / 10 - 400;
 		automapY = g_player.y / 10 - 300;
-		target_finder::DrawTarget(draw, nullptr, target);
+		target_finder::DrawTarget(draw, nullptr, target, {});
 	}
 	if (FILE* out = fopen(file, "wb")) {
 		fwrite(g_image.data(), 1, g_image.size(), out);
 		fclose(out);
 	}
+}
+
+// An area of 200 x 200 subtiles in four rooms, with a wall at x = 100 that has one gap at y = 180 to 185.
+static void TestWalking(const char* file) {
+	using namespace target_finder;
+	static uint16_t flags[4][100 * 100];
+	WalkMap         map;
+	for (int i = 0; i < 4; ++i) {
+		const int left = i % 2 * 100, top = i / 2 * 100;
+		for (int y = 0; y < 100; ++y)
+			for (int x = 0; x < 100; ++x) flags[i][y * 100 + x] = left + x >= 100 && left + x < 104 && (top + y < 180 || top + y > 185) ? 5 : 0;
+		map.Add({ 1000 + left, 2000 + top, 100, 100, {}, flags[i] });
+	}
+	map.Finish();
+	Guide guide;
+	guide.SetTarget(map, { 1150, 2050 });
+	const auto path = guide.From(map, { 1050, 2050 });
+	CHECK(path.corners.size() >= 4 && path.corners.front().x == 1050 && path.corners.back().x == 1150);
+	for (size_t i = 1; i < path.corners.size(); ++i) CHECK(map.IsStraight(path.corners[i - 1], path.corners[i]));
+	const double shortest = 2 * DistanceInMeters({ 1050, 2050 }, { 1102, 2180 });
+	CHECK(path.meters >= shortest - 3 && path.meters < shortest * 1.12);
+	CHECK(guide.From(map, { 1050, 2100 }).meters < path.meters - 20);  // it changes when the player walks
+	const auto open = guide.From(map, { 1190, 2020 });
+	CHECK(open.corners.size() <= 3 && std::abs(open.meters - DistanceInMeters({ 1190, 2020 }, { 1150, 2050 })) < 2);
+	CHECK(guide.From(map, { 500, 500 }).corners.empty());
+	guide.SetTarget(map, { 1102, 2050 });  // inside the wall
+	CHECK(!guide.From(map, { 1050, 2050 }).corners.empty());
+	guide.SetTarget(map, { 3000, 3000 });
+	CHECK(guide.From(map, { 1050, 2050 }).corners.empty());
+
+	// The arrow follows the way: down the wall, not through it.
+	int           automapOn = 1, scale = 10;
+	RECT          area = { -16, -16, 800, 600 };
+	SetPlayer(1050, 2050);
+	int           automapX = g_player.x / 10 - 400, automapY = g_player.y / 10 - 300;
+	const DrawApi draw { DrawLabel, SetFont, TextWidth, DrawLine, UnitX, UnitY, CameraX, CameraY, &g_width, &g_height,
+		&automapOn, &scale, &automapX, &automapY, &area };
+	std::fill(g_image.begin(), g_image.end(), 0);
+	const Target target { Target::Exit, 1150, 2050, 3, L"Cold Plains" };
+	DrawTarget(draw, nullptr, target, path);
+	CHECK(g_labelPosition.x + TextWidth(g_label.c_str()) / 2 < 400 && g_labelPosition.y > 300);
+	if (FILE* out = file ? fopen(file, "wb") : nullptr) {
+		fwrite(g_image.data(), 1, g_image.size(), out);
+		fclose(out);
+	}
+
+	// The largest areas must not stop the game for long.
+	std::vector<uint16_t> large(1000 * 1000, 0);
+	map.Clear();
+	map.Add({ 0, 0, 1000, 1000, {}, large.data() });
+	map.Finish();
+	const auto start = GetTickCount();
+	guide.SetTarget(map, { 990, 990 });
+	const auto middle = GetTickCount();
+	for (int i = 0; i < 20; ++i) guide.From(map, { i, 5 });
+	printf("large area: %lu ms for a target, %lu ms for 20 steps\n", middle - start, GetTickCount() - middle);
 }
 
 static void TestRoutes() {
@@ -246,6 +304,7 @@ int main(int count, char** arguments) {
 	TestTargets(game);
 	TestRoutes();
 	TestDrawing(count > 1 ? arguments[1] : nullptr);
+	TestWalking(count > 1 ? arguments[1] : nullptr);
 	puts(g_failures ? "FAILED" : "targets test passed");
 	return g_failures != 0;
 }

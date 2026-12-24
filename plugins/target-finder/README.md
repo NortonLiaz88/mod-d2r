@@ -5,8 +5,8 @@ A plugin for the original Diablo II: Lord of Destruction, version 1.14d, in sing
 It reveals the whole automap of the area where you are, with its exits, waypoint, chests and quest objects.
 It also lets you pick a target in that area, or an important area of the act, and follow an arrow to it.
 
-Revealing the map and the arrow to a target work in the running game. The routes to other areas and the marked points pass
-their tests with a fake game, but have not been tested in a running game yet.
+Revealing the map and the arrow to a target work in the running game. The routes to other areas also start there. The way
+on foot and the marked points pass their tests with a fake game, but have not been tested in a running game yet.
 
 ## Install
 
@@ -31,9 +31,10 @@ The targets come in this order: quest objects, exits, waypoint, bosses with a fi
 In each group, the first one is the closest to where you were when you first pressed the key in that area.
 
 The arrow turns around your character and shows the name and the distance. When the target is close, the arrow points down
-at it. If the automap is open, it shows a line to the target. The arrow points in a straight line, not along the path.
+at it. The arrow and the distance follow the way on foot, around walls and water, and the open automap shows that way.
+If the plugin finds no way, for example to a point in the water, the arrow and the line go straight to the target.
 
-On the way to another area, the arrow points at the exit that leads there, and changes by itself in each new area. In the
+On the way to another area, the arrow points at the exit that leads there and shows how many areas are left. It changes by itself in each new area. In the
 last area it points at the quest object or the boss, if the map places one. The way does not use waypoints or portals that
 open during the game, so Canyon of the Magi and the temple of Nihlathak are not reachable from their towns.
 
