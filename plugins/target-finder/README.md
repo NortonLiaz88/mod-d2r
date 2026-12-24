@@ -241,7 +241,8 @@ that the game sends when you choose a skill.
 
 For the stamina, the call that takes stamina at each step of a run goes through the plugin, which passes on only a part. For
 the cube, the plugin changes the size in the table of `inventory.txt` right after the game loads it, in memory only, and draws
-its own picture of the squares over the panel. If another mod already changed one of these places, that part stays off.
+its own picture of the squares over the panel. If another mod already changed one of these places, that part stays off. PlugY also changes
+how the game loads that table, and stops the game if another mod was there first, so the plugin uses other places.
 
 D2GL draws dark boxes and texts after all lines. So the box behind the menu has holes where lines paint an icon or a frame.
 

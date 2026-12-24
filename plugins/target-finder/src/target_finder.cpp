@@ -125,6 +125,24 @@ auto CALLBACK LogCrash(EXCEPTION_POINTERS* info) -> LONG {
 	return EXCEPTION_CONTINUE_SEARCH;
 }
 
+template <typename T>
+auto Patch(uint32_t offset, T value) -> bool {
+	auto* place = reinterpret_cast<void*>(g_base + offset);
+	DWORD old   = 0;
+	if (!VirtualProtect(place, sizeof(value), PAGE_EXECUTE_READWRITE, &old)) return false;
+	memcpy(place, &value, sizeof(value));
+	VirtualProtect(place, sizeof(value), old, &old);
+	FlushInstructionCache(GetCurrentProcess(), place, sizeof(value));
+	return true;
+}
+
+// Sends a call of the game to another function. The instruction holds the distance to its target.
+auto PatchCall(uint32_t offset, void (*target)()) -> bool {
+	return Patch(offset + 1, static_cast<uint32_t>(reinterpret_cast<uintptr_t>(target) - (g_base + offset + 5)));
+}
+
+auto IsUnchanged(const d2::Check& check) -> bool { return memcmp(reinterpret_cast<const void*>(g_base + check.offset), check.bytes, sizeof(check.bytes)) == 0; }
+
 auto CurrentLevel(d2::Unit* player) -> const d2::Level* {
 	auto* room = player ? g_game.getUnitRoom(player) : nullptr;
 	return room && room->room2 ? room->room2->level : nullptr;
@@ -665,6 +683,16 @@ void WatchCube(d2::Unit* player) {
 	g_game.print(L"Sell or drop some items.", COLOR_RED);
 }
 
+auto __stdcall OnStamina(d2::Unit* player, int stat, int change, int layer) -> int;
+void __stdcall OnCubePanel(d2::PictureRequest* request, int x, int y, int color, int mode, const uint8_t* colors);
+
+// The changes that can wait until somebody plays. Other mods made theirs by then, and found the original game.
+void FinishChanges() {
+	g_canSaveStamina = IsUnchanged(d2::STAMINA_CHECK) && PatchCall(d2::STAMINA_CALL, reinterpret_cast<void (*)()>(OnStamina));
+	if (!g_canSaveStamina) Log("stamina: another mod changed the game there");
+	if (g_cubeOn && !(IsUnchanged(d2::CUBE_PANEL_CHECK) && PatchCall(d2::CUBE_PANEL_CALL, reinterpret_cast<void (*)()>(OnCubePanel)))) Log("cube: another mod changed the panel");
+}
+
 void OnMainLoop() {
 	auto*       player = g_game.getPlayer();
 	const auto* level  = CurrentLevel(player);
@@ -690,6 +718,7 @@ void OnMainLoop() {
 	if (g_lastLevel == 0 && g_status.numbers) ShowNumbers(true);
 	if (!g_greeted) {
 		g_greeted = true;
+		FinishChanges();
 		const bool perspective = *reinterpret_cast<uint32_t*>(g_base + d2::PERSPECTIVE) != 0 && *reinterpret_cast<uint32_t*>(g_base + d2::PERSPECTIVE + 4) != 0;
 		Log("in game (mode %u, perspective %d)", *g_game.mode, perspective);
 		wchar_t text[80];
@@ -942,11 +971,10 @@ auto __stdcall OnStamina(d2::Unit* player, int stat, int change, int layer) -> i
 	return reinterpret_cast<int(__stdcall*)(d2::Unit*, int, int, int)>(g_base + d2::STAMINA_CALL_TARGET)(player, stat, change, layer);
 }
 
-auto __stdcall OnInventoryTable(void* pool, const char* name, void* fields, int* count, int size) -> d2::InventoryRow* {
-	auto* rows = reinterpret_cast<d2::InventoryRow*(__stdcall*)(void*, const char*, void*, int*, int)>(g_base + d2::INVENTORY_TABLE_CALL_TARGET)(pool, name, fields, count, size);
-	g_cubeOn   = size == sizeof(d2::InventoryRow) && target_finder::EnlargeCube(rows, *count);
+void __fastcall OnInventoryTable(void* pool) {
+	reinterpret_cast<void(__fastcall*)(void*)>(g_base + d2::INVENTORY_TABLE_CALL_TARGET)(pool);
+	g_cubeOn = target_finder::EnlargeCube(*reinterpret_cast<d2::InventoryRow**>(g_base + d2::INVENTORY_ROWS), *reinterpret_cast<const int*>(g_base + d2::INVENTORY_ROW_COUNT));
 	Log(g_cubeOn ? "cube: 10 x 7 squares" : "cube: another mod changed its size, so it stays the same");
-	return rows;
 }
 
 // Draws the last part of the panel of the cube, and the new squares over the panel. The game draws the items later.
@@ -1098,22 +1126,6 @@ void ReadSettings() {
 	potions.fullPercent                         = read(L"full", potions.fullPercent);
 }
 
-template <typename T>
-auto Patch(uint32_t offset, T value) -> bool {
-	auto* place = reinterpret_cast<void*>(g_base + offset);
-	DWORD old   = 0;
-	if (!VirtualProtect(place, sizeof(value), PAGE_EXECUTE_READWRITE, &old)) return false;
-	memcpy(place, &value, sizeof(value));
-	VirtualProtect(place, sizeof(value), old, &old);
-	FlushInstructionCache(GetCurrentProcess(), place, sizeof(value));
-	return true;
-}
-
-// Sends a call of the game to another function. The instruction holds the distance to its target.
-auto PatchCall(uint32_t offset, void (*target)()) -> bool {
-	return Patch(offset + 1, static_cast<uint32_t>(reinterpret_cast<uintptr_t>(target) - (g_base + offset + 5)));
-}
-
 auto IsSupportedGame(const uint8_t* base) -> bool {
 	const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
 	const auto* nt  = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
@@ -1127,16 +1139,11 @@ auto IsSupportedGame(const uint8_t* base) -> bool {
 	return true;
 }
 
-auto IsUnchanged(const d2::Check& check) -> bool { return memcmp(reinterpret_cast<const void*>(g_base + check.offset), check.bytes, sizeof(check.bytes)) == 0; }
-
-// Both parts work without each other and without the rest.
-void ChangeStaminaAndCube() {
-	g_canSaveStamina = IsUnchanged(d2::STAMINA_CHECK) && PatchCall(d2::STAMINA_CALL, reinterpret_cast<void (*)()>(OnStamina));
+// The game loads its tables before anybody can play, so this cannot wait like FinishChanges.
+void ChangeCube() {
 	g_canEnlargeCube = std::all_of(std::begin(d2::CUBE_CHECKS), std::end(d2::CUBE_CHECKS), IsUnchanged);
-	if (!g_canSaveStamina) Log("stamina: another mod changed the game there");
 	if (!g_canEnlargeCube) Log("cube: another mod changed the game there");
-	if (g_canEnlargeCube && g_cubeWanted)
-		g_canEnlargeCube = PatchCall(d2::CUBE_PANEL_CALL, reinterpret_cast<void (*)()>(OnCubePanel)) && PatchCall(d2::INVENTORY_TABLE_CALL, reinterpret_cast<void (*)()>(OnInventoryTable));
+	else if (g_cubeWanted) g_canEnlargeCube = PatchCall(d2::INVENTORY_TABLE_CALL, reinterpret_cast<void (*)()>(OnInventoryTable));
 }
 
 void Start(HMODULE self) {
@@ -1167,7 +1174,7 @@ void Start(HMODULE self) {
 	g_lootGame    = d2::LoadLootApi(g_base);
 	g_skillGame   = d2::LoadSkillApi(g_base);
 	g_findLabelPlace = g_base + d2::GROUND_LABEL_CALL_TARGET;
-	ChangeStaminaAndCube();
+	ChangeCube();
 	for (const auto call : d2::WALL_DRAW_CALLS)
 		if (!PatchCall(call, OnDrawWall)) return Log("off: could not change the game in memory");
 	for (const auto call : d2::FADED_WALL_DRAW_CALLS)
