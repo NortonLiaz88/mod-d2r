@@ -9,7 +9,7 @@ It also picks up gold, organizes the backpack, and says which items to wear, put
 A Christmas theme brings snow, lights and Santa hats. A menu inside the game turns each of these on or off.
 
 Revealing the map, the arrow, the routes to other areas, the way on foot, the potions, the gold, the backpack and the
-item hints work in the running game. The Santa hats work there too, also with a Glide wrapper (`-3dfx`). The marked points, the lights on the trees and the menu pass their tests with a fake game, but have
+item hints work in the running game. The Santa hats work there too, also with a Glide wrapper (`-3dfx`). The marked points, the lights on the trees, the menu and the lines of status pass their tests with a fake game, but have
 not been tested in a running game yet. The same goes for the icons of waypoints that the parchment map used to hide.
 
 ## Install
@@ -49,7 +49,7 @@ open during the game, so Canyon of the Magi and the temple of Nihlathak are not 
 
 ### Menu
 
-F12 opens a menu over the game, with the tabs Map, Potions, Items, Christmas and Keys. Each change works at once, and the
+F12 opens a menu over the game, with the tabs Map, Potions, Items, Interface, Christmas and Keys. Each change works at once, and the
 plugin saves it in `target-finder.ini`. The game goes on behind the menu, so open it in a safe place.
 
 Use the mouse, or the keyboard: Tab changes the tab, the arrows choose a row and change its value, Enter or Space presses it,
@@ -105,6 +105,16 @@ hints: it does not move or sell any item.
 
 The plugin compares items by their defense or damage and by a sum of their attributes, so it does not know your build.
 It compares a weapon only with one of the same kind. Potions, scrolls, keys and quest items have no frame.
+
+### Interface
+
+The left end of the screen shows the name and the monster level of the area, and how much experience is left to the next level.
+The numbers of life and mana stay over the globes. They are the ones of the game itself: a click on a globe still hides them,
+until you enter another area. The tab Interface of the menu turns each of these on or off, and the line of the potions too.
+
+The plugin reads the size of the screen and the place of the backpack from the game, so it also fits larger resolutions, such as
+the ones of [SGD2FreeRes](https://github.com/mir-diablo-ii-tools/SlashGaming-Diablo-II-Free-Resolution). This was not tested
+in a running game yet.
 
 ### Christmas theme
 

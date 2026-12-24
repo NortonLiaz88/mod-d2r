@@ -11,6 +11,7 @@
 #include "potions.h"
 #include "reveal.h"
 #include "routes.h"
+#include "status.h"
 #include "targets.h"
 #include "tree_lights.h"
 
@@ -62,6 +63,8 @@ target_finder::ChristmasMonsters   g_monsters;
 target_finder::TreeLights          g_treeLights;
 bool                               g_hatDrawn = false;
 d2::HintApi                        g_hintGame;
+d2::StatusApi                      g_statusGame;
+target_finder::StatusSettings      g_status;
 std::vector<target_finder::Hint>   g_hints;
 target_finder::Menu                g_menu;
 WPARAM                             g_menuTook  = 0;  // the key that the menu used last, until it is up
@@ -218,8 +221,8 @@ void DrawPotions() {
 		int            color;
 	} LABELS[] = { { L"Life", COLOR_RED }, { L"Mana", COLOR_BLUE }, { L"Rejuvenation", COLOR_PURPLE } };
 	const int font = g_draw.setFont(target_finder::FONT);
-	int       x    = 10;
-	const int y    = *g_draw.screenHeight - 118;
+	int       x    = target_finder::STATUS_X;
+	const int y    = *g_draw.screenHeight - target_finder::STATUS_BOTTOM;
 	for (int type = 0; type < target_finder::POTION_TYPES; ++type) {
 		wchar_t text[40];
 		swprintf(text, std::size(text), L"%ls %d/%d", LABELS[type].name, g_potions.Count(static_cast<target_finder::PotionType>(type)), g_potions.settings.wanted[type]);
@@ -372,7 +375,13 @@ void OnDraw() {
 		const auto* row = g_game.getLevelRow(g_lastLevel);
 		g_christmas.Draw(g_draw, row && row[d2::LEVEL_INSIDE_FIELD] == 0, GetTickCount());
 	}
-	if (g_potions.settings.enabled && g_lastLevel != 0 && *g_game.mode <= d2::LAST_OFFLINE_MODE) DrawPotions();
+	if (g_lastLevel != 0 && *g_game.mode <= d2::LAST_OFFLINE_MODE) {
+		if (g_potions.settings.enabled && g_status.potions) DrawPotions();
+		std::vector<std::wstring> lines;
+		if (g_status.area) lines.push_back(target_finder::AreaText(g_game.getLevelRow(g_lastLevel), *g_hintGame.difficulty));
+		if (auto* player = g_game.getPlayer(); player && g_status.experience) lines.push_back(target_finder::ExperienceText(g_statusGame, g_itemGame, player));
+		target_finder::DrawStatus(g_draw, lines);
+	}
 	if (g_following) {
 		auto*       player = g_game.getPlayer();
 		const auto* level  = CurrentLevel(player);
@@ -416,6 +425,8 @@ void ToggleChristmas() {
 	g_christmas.UpdateTrees(g_tileGame);
 	Save(L"christmas", L"enabled", g_christmas.enabled);
 }
+
+void ShowNumbers(bool shown) { *g_statusGame.lifeNumbers = *g_statusGame.manaNumbers = shown; }
 
 void TogglePotions() {
 	g_potions.settings.enabled = !g_potions.settings.enabled;
@@ -464,6 +475,7 @@ void OnMainLoop() {
 		return;
 	}
 	if (g_christmas.enabled) g_monsters.Prepare(g_tileGame);
+	if (g_lastLevel == 0 && g_status.numbers) ShowNumbers(true);
 	if (!g_greeted) {
 		g_greeted = true;
 		const bool perspective = *reinterpret_cast<uint32_t*>(g_base + d2::PERSPECTIVE) != 0 && *reinterpret_cast<uint32_t*>(g_base + d2::PERSPECTIVE + 4) != 0;
@@ -616,6 +628,16 @@ void BuildMenu() {
 					if (auto* player = g_game.getPlayer(); player && player->inventory) SortBackpack(player);
 				}),
 			} },
+		{ L"Interface",
+			{
+				toggle(L"Life and mana in numbers", [] { return g_status.numbers; }, [] {
+					ShowNumbers(g_status.numbers = !g_status.numbers);
+					Save(L"interface", L"numbers", g_status.numbers);
+				}),
+				option(L"Name and level of the area", g_status.area, L"interface", L"area"),
+				option(L"Experience to the next level", g_status.experience, L"interface", L"experience"),
+				option(L"Potions that you carry", g_status.potions, L"interface", L"potions", organizes),
+			} },
 		{ L"Christmas",
 			{
 				toggle(L"Christmas theme", isChristmas, ToggleChristmas),
@@ -702,6 +724,12 @@ void ReadSettings() {
 
 	g_hintsOn        = GetPrivateProfileIntW(L"hints", L"enabled", 0, path) != 0;
 
+	const auto isShown  = [&](const wchar_t* name) { return GetPrivateProfileIntW(L"interface", name, 1, path) != 0; };
+	g_status.numbers    = isShown(L"numbers");
+	g_status.area       = isShown(L"area");
+	g_status.experience = isShown(L"experience");
+	g_status.potions    = isShown(L"potions");
+
 	const auto isFestive    = [&](const wchar_t* name) { return GetPrivateProfileIntW(L"christmas", name, 1, path) != 0; };
 	g_christmas.enabled     = isFestive(L"enabled");
 	g_christmas.snowfall    = isFestive(L"snowfall");
@@ -786,6 +814,7 @@ void Start(HMODULE self) {
 	g_itemGame    = d2::LoadItemApi(g_base);
 	g_hintGame    = d2::LoadHintApi(g_base);
 	g_tileGame    = d2::LoadTileApi(g_base);
+	g_statusGame  = d2::LoadStatusApi(g_base);
 	for (const auto call : d2::WALL_DRAW_CALLS)
 		if (!PatchCall(call, OnDrawWall)) return Log("off: could not change the game in memory");
 	for (const auto call : d2::FADED_WALL_DRAW_CALLS)

@@ -28,10 +28,11 @@ inline auto Scatter(uint32_t value) -> uint32_t {
 
 // The place of each flake depends only on the clock and the camera, so nothing needs to be stored.
 inline void DrawSnowfall(const d2::DrawApi& draw, uint32_t now) {
-	constexpr int FLAKES = 170, MARGIN = 8;
+	constexpr int MARGIN = 8;
 	const int     width = *draw.screenWidth + MARGIN, height = *draw.screenHeight - PANEL_HEIGHT;
+	const int     flakes = std::min(170 * (*draw.screenWidth / 32) * (*draw.screenHeight / 32) / (20 * 15), 700);  // as dense on a larger screen
 	const int     cameraX = draw.cameraX(), cameraY = draw.cameraY();
-	for (int i = 0; i < FLAKES; ++i) {
+	for (int i = 0; i < flakes; ++i) {
 		const uint32_t random = Scatter(i + 1);
 		const int      layer  = i % 5 == 0 ? 2 : i % 5 < 3 ? 1 : 0;  // the near flakes are larger, faster and fewer
 		const int      speed  = 28 + layer * 22 + static_cast<int>(random >> 24) % 14;  // pixels in one second

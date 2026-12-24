@@ -281,13 +281,11 @@ static_assert(std::size(HINT_STYLES) == Hint::GROUPS);
 
 // Frames the items in the open backpack, and lists the reasons in the left half of the screen when no panel is there.
 inline void DrawHints(const d2::DrawApi& draw, const d2::HintApi& game, const std::vector<Hint>& hints, bool withList) {
-	const bool  small = *draw.screenWidth < 800;  // 640 x 480
-	const POINT grid  = small ? POINT { 339, 255 } : POINT { 419 + (*draw.screenWidth - 800) / 2, 315 + (*draw.screenHeight - 600) / 2 };
-	constexpr int SQUARE = 29;
+	const auto& grid = *game.backpack;
 	for (const auto& hint : hints) {
 		for (const auto& box : hint.places) {
-			const int left = grid.x + box.x * SQUARE + 1, top = grid.y + box.y * SQUARE + 1;
-			const int right = left + box.width * SQUARE - 3, bottom = top + box.height * SQUARE - 3;
+			const int left = grid.left + box.x * grid.squareWidth + 1, top = grid.top + box.y * grid.squareHeight + 1;
+			const int right = left + box.width * grid.squareWidth - 3, bottom = top + box.height * grid.squareHeight - 3;
 			for (int i = 0; i < 2; ++i) {
 				const int color = HINT_STYLES[hint.group].lineColor;
 				draw.line(left + i, top + i, right - i, top + i, color, 0xFF);

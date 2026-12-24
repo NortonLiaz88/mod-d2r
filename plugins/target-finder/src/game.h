@@ -158,7 +158,7 @@ constexpr uint32_t ITEM_STORED = 0, ITEM_ON_GROUND = 3;  // modes of an item
 constexpr uint8_t  PAGE_BACKPACK    = 0;
 constexpr int      BACKPACK_GRID    = 2;  // in Inventory::grids
 constexpr int      BELT_SLOTS = 16, BELT_COLUMNS = 4;
-constexpr int      STAT_LIFE = 6, STAT_MANA = 8, STAT_GOLD = 14;
+constexpr int      STAT_LIFE = 6, STAT_MANA = 8, STAT_LEVEL = 12, STAT_EXPERIENCE = 13, STAT_GOLD = 14;
 constexpr uint8_t  PAGE_CUBE = 3, PAGE_STASH = 4;
 constexpr uint32_t COMMAND_PICK_UP     = 0x16;  // unit type, unit id, 0 for the belt or backpack
 constexpr uint32_t COMMAND_MOVE_TO_BELT = 0x63;  // unit id
@@ -299,6 +299,7 @@ static_assert(offsetof(Tile, orientation) == 0x14 && offsetof(Tile, dataSize) ==
 constexpr int32_t  TILE_FLOOR = 0, TILE_SHADOW = 13, TILE_TREE = 14, TILE_ROOF = 15;  // Tile::orientation
 constexpr uint16_t TILE_BLOCK_DIAMOND = 1;                          // TileBlock::format of a floor
 constexpr size_t   MAX_TILE_PATH      = 260;
+constexpr size_t   LEVEL_MONSTERS_FIELD = 0x16;  // MonLvl1Ex to MonLvl3Ex of a loaded levels.txt row, two bytes for each difficulty
 constexpr size_t   LEVEL_INSIDE_FIELD = 8;  // the IsInside column of a loaded levels.txt row, one byte
 
 // What the Christmas theme uses, besides DrawApi.
@@ -363,6 +364,23 @@ struct QuestLog {
 	const uint8_t* flags;
 };
 
+// Where the squares of the open backpack are on the screen, for the size of the screen now.
+struct GridLayout {
+	uint8_t  columns, rows;
+	uint16_t unknown2;
+	int      left, right, top, bottom;
+	uint8_t  squareWidth, squareHeight;
+};
+
+static_assert(offsetof(GridLayout, left) == 4 && offsetof(GridLayout, squareWidth) == 0x14);
+
+// What the lines of status use, besides ItemApi.
+struct StatusApi {
+	uint32_t(__stdcall* getExperience)(int character, int level);  // the total that ends this level
+	uint32_t(__stdcall* getMaxLevel)(int character);
+	int *lifeNumbers, *manaNumbers;  // 1 shows them at any moment, and 0 only under the mouse; a click on the globe changes it
+};
+
 // What the item hints use, besides ItemApi.
 struct HintApi {
 	uint32_t(__stdcall* getQuality)(Unit*);
@@ -376,6 +394,7 @@ struct HintApi {
 	void(__fastcall* getName)(Unit*, wchar_t* text, int size);
 	void(__stdcall* box)(int x1, int y1, int x2, int y2, int paletteColor, int alpha);
 	const uint8_t* difficulty;
+	const GridLayout* backpack;
 };
 
 // The first bytes of each function. If they differ, this is another version of the game.
@@ -441,6 +460,11 @@ constexpr Check CHECKS[] = {
 	{ 0x22B400, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x08, 0x85, 0xC0, 0x75, 0x1F, 0x68, 0x7D } },
 	{ 0x04DCD0, { 0xA0, 0x0C, 0x06, 0x7A, 0x00, 0xC3, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC } },
 	{ 0x057037, { 0xE8, 0x34, 0xC4, 0xFF, 0xFF, 0x39, 0x1D, 0xD0, 0x27, 0x7A, 0x00, 0x74 } },
+	{ 0x211800, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x08, 0x85, 0xC0, 0x7C, 0x05, 0x83, 0xF8 } },
+	{ 0x211830, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x08, 0x85, 0xC0, 0x7C, 0x05, 0x83, 0xF8 } },
+	{ 0x098146, { 0x39, 0x05, 0xDC, 0xEF, 0x7B, 0x00, 0xB9, 0x32, 0x00, 0x00, 0x00, 0x8D } },
+	{ 0x09824E, { 0x83, 0x3D, 0xE0, 0xEF, 0x7B, 0x00, 0x00, 0x75, 0x2E, 0x8B, 0x0D, 0x6C } },
+	{ 0x083616, { 0x68, 0x88, 0xCB, 0x7B, 0x00, 0x51, 0x56, 0xE8, 0xCE, 0x8B, 0x1D, 0x00 } },
 	{ 0x057104, { 0xE8, 0x17, 0x10, 0x04, 0x00, 0x39, 0x1D, 0x14, 0x28, 0x7A, 0x00, 0x74 } },
 	{ 0x06885A, { 0xA3, 0xB0, 0x6A, 0x7A, 0x00, 0x89, 0x0D, 0xAC, 0x6A, 0x7A, 0x00, 0xE8 } },
 	{ 0x057E00, { 0xE8, 0xFB, 0xFC, 0xFF, 0xFF, 0x5B, 0x8B, 0xE5, 0x5D, 0xC2, 0x04, 0x00 } },
@@ -581,6 +605,17 @@ inline auto LoadHintApi(uintptr_t base) -> HintApi {
 	at(api.getName, 0x08C060);
 	at(api.box, 0x0F6300);
 	at(api.difficulty, 0x3A060C);
+	at(api.backpack, 0x3BCB88);
+	return api;
+}
+
+inline auto LoadStatusApi(uintptr_t base) -> StatusApi {
+	const auto at = [base]<typename T>(T& target, uint32_t offset) { target = reinterpret_cast<T>(base + offset); };
+	StatusApi  api {};
+	at(api.getExperience, 0x211800);
+	at(api.getMaxLevel, 0x211830);
+	at(api.lifeNumbers, 0x3BEFDC);
+	at(api.manaNumbers, 0x3BEFE0);
 	return api;
 }
 

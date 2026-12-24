@@ -83,11 +83,11 @@ int main() {
 		CHECK(first && amount == 5 && Find(L"Amount").color == 4);
 		const int left = Find(L"Press").x - 26;  // of the menu
 		const int y    = Find(L"Amount").y - 4;
-		g_menu.Click(DRAW, { left + 270, y });
+		g_menu.Click(DRAW, { left + 330, y });
 		CHECK(amount == 4);
-		g_menu.Click(DRAW, { left + 380, y });
-		g_menu.Click(DRAW, { left + 380, y });
-		g_menu.Click(DRAW, { left + 320, y });  // on the number
+		g_menu.Click(DRAW, { left + 440, y });
+		g_menu.Click(DRAW, { left + 440, y });
+		g_menu.Click(DRAW, { left + 385, y });  // on the number
 		CHECK(amount == 6);
 		ClickOn(L"Press");
 		CHECK(pressed == 1);

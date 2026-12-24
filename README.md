@@ -29,7 +29,7 @@ The floor of a cave fills in as you explore it, or all at once with the Target F
 | Component | What it does | Status |
 |---|---|---|
 | [Map Target](plugins/map-target/README.md) | Locks a place on the automap and shows an on-screen indicator to it | For Resurrected only; must be rewritten for the original game |
-| [Target Finder](plugins/target-finder/README.md) | Reveals the automap of the current area, shows an arrow to the target or the area you pick, organizes the potions, the gold and the backpack, and says which items to keep or sell; has a menu in the game and a Christmas theme | For 1.14d; works in the running game; the menu and the lights on the trees are not checked there yet |
+| [Target Finder](plugins/target-finder/README.md) | Reveals the automap of the current area, shows an arrow to the target or the area you pick, organizes the potions, the gold and the backpack, and says which items to keep or sell; shows the area level and the experience, has a menu in the game and a Christmas theme | For 1.14d; works in the running game; the menu, the lines of status and the lights on the trees are not checked there yet |
 | [Automap tool](tools/automap/README.md) | Redraws the automap as a parchment map | Parchment style works in 1.14d; chests and mini map not checked yet |
 
 ![Map Target in a simulated scene](docs/images/map-target-simulated.png)
