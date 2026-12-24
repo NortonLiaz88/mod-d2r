@@ -10,8 +10,11 @@ It gives the items on the ground clearer names, hides the ones without value, an
 A Christmas theme brings snow, lights and Santa hats. A menu inside the game turns each of these on or off.
 
 Revealing the map, the arrow, the routes to other areas, the way on foot, the potions, the gold, the backpack, the
-item hints, the menu, the lines of status and the loot filter work in the running game. The Santa hats work there too, also with a Glide wrapper (`-3dfx`). The marked points, the lights on the trees, and the icons on the automap and in the menu pass their tests with a fake game, but have
-not been tested in a running game yet. The same goes for the icons of waypoints that the parchment map used to hide.
+item hints, the menu, the lines of status, the loot filter and the icons work in the running game. The Santa hats and the
+lights on the trees work there too, also with a Glide wrapper (`-3dfx`). The marked points pass their tests with a fake game,
+but have not been checked in a running game yet. The same goes for the icons of waypoints that the parchment map used to hide.
+
+With a Glide wrapper, the icons and the boxes of the menu are darker than they should be.
 
 ## Install
 

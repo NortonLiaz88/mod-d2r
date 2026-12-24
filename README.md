@@ -4,7 +4,7 @@ A personal, offline mod for the original Diablo II: Lord of Destruction.
 
 ## Demo
 
-Screenshots of the mod in version 1.14d, in Act 3.
+Screenshots of the mod in version 1.14d.
 
 **Follow a target.** The arrow, the distance and the line on the automap follow the way on foot, over the bridges.
 
@@ -24,12 +24,20 @@ The floor of a cave fills in as you explore it, or all at once with the Target F
 
 ![The Spider Cavern on the parchment map](demo/cave-parchment.png)
 
+**A menu in the game.** F12 changes every setting. Behind it are the area level, the experience, and the numbers of life and mana.
+
+![The menu of the Target Finder over a snowy Spider Forest](demo/menu.png)
+
+**Christmas theme.** Santa hats, falling snow, a string of lights, and snow on the bar. The potions that you carry are at the bottom left.
+
+![Townspeople with Santa hats, under a string of lights](demo/christmas-hats.png)
+
 ## Components
 
 | Component | What it does | Status |
 |---|---|---|
 | [Map Target](plugins/map-target/README.md) | Locks a place on the automap and shows an on-screen indicator to it | For Resurrected only; must be rewritten for the original game |
-| [Target Finder](plugins/target-finder/README.md) | Reveals the automap of the current area, shows an arrow to the target or the area you pick, organizes the potions, the gold and the backpack, and says which items to keep or sell; filters the names of the items on the ground; shows the area level and the experience, has icons on the automap, a menu in the game and a Christmas theme | For 1.14d; works in the running game; the new icons and the lights on the trees are not checked there yet |
+| [Target Finder](plugins/target-finder/README.md) | Reveals the automap of the current area, shows an arrow to the target or the area you pick, organizes the potions, the gold and the backpack, and says which items to keep or sell; filters the names of the items on the ground; shows the area level and the experience, has icons on the automap, a menu in the game and a Christmas theme | For 1.14d; works in the running game |
 | [Automap tool](tools/automap/README.md) | Redraws the automap as a parchment map | Parchment style works in 1.14d; chests and mini map not checked yet |
 
 ![Map Target in a simulated scene](docs/images/map-target-simulated.png)
