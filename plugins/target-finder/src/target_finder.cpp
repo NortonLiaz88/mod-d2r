@@ -551,13 +551,14 @@ auto KeyName(const Key& key) -> std::wstring {
 
 // Game.exe jumps here when the player presses the key of a skill.
 void __fastcall OnSkillKey(int slot) {
-	const bool canCast = *g_game.mode <= d2::LAST_OFFLINE_MODE && g_lastLevel != 0 && !target_finder::IsTown(g_lastLevel) && !g_menu.IsOpen() && !IsHeld(VK_RBUTTON);
-	g_quickCast.OnSkillKey(g_skillGame, g_draw, slot, g_lastCode, canCast);
+	const bool canCast = g_lastLevel != 0 && !g_menu.IsOpen() && !IsHeld(VK_RBUTTON);
+	if (*g_game.mode > d2::LAST_OFFLINE_MODE) return g_skillGame.selectSkill(slot);
+	g_quickCast.OnSkillKey(g_skillGame, g_draw, g_game.getPlayer(), slot, g_lastCode, target_finder::IsTown(g_lastLevel), canCast, GetTickCount());
 }
 
 void UseShortcuts(d2::Unit* player, uint32_t level, bool active) {
 	constexpr DWORD PAUSE = 700;  // for the game to use the item
-	g_quickCast.Update(g_skillGame, g_draw, [&](int code) { return active && IsHeld(code); });
+	g_quickCast.Update(g_skillGame, g_draw, player, [&](int code) { return active && IsHeld(code); }, GetTickCount());
 	const bool listens = active && *g_skillGame.chatOn == 0 && *g_game.mode <= d2::LAST_OFFLINE_MODE;
 	const bool portal  = g_portalKey.code != 0 && IsPressed(g_portalKey, listens);
 	const bool drink   = g_rejuvenationKey.code != 0 && IsPressed(g_rejuvenationKey, listens);
@@ -825,7 +826,7 @@ void BuildMenu() {
 			} },
 		{ L"Keys", target_finder::ICON_TAB_KEYS,
 			{
-				option(L"Skill keys use the skill at once", g_quickCast.enabled, L"shortcuts", L"quick_cast"),
+				option(L"Skill keys work like mouse buttons", g_quickCast.enabled, L"shortcuts", L"quick_cast"),
 				shortcut(L"Open a town portal", g_portalKey, L"portal"),
 				shortcut(L"Drink rejuvenation from the backpack", g_rejuvenationKey, L"rejuvenation"),
 				key(L"This menu", g_menuKey, L"menu"),

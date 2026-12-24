@@ -32,7 +32,7 @@ To uninstall, delete both files.
 | Key | Action |
 | --- | --- |
 | F12 | Open or close the menu |
-| Keys of the skills | Use the skill at the mouse, for as long as you hold the key |
+| Keys of the skills | Use their skill at the mouse, for as long as you hold the key; the skills of the mouse stay the same |
 | X | Open a town portal |
 | F | Drink a rejuvenation potion of the backpack |
 | F11 | Reveal the automap of the current area |
@@ -84,9 +84,13 @@ first row of their tab. In Keys, a key that already has another use here is skip
 
 ### Shortcuts
 
-The keys that you gave to skills in the game (F1 to F8 at first) also use the skill, where the mouse is, until you let the
-key go. The skill stays on the right button, like in the original game. The key only selects the skill in towns, for skills
-of the left button, and when the mouse is over a panel or the bar.
+The keys that you gave to skills in the game (F1 to F8 at first) work like more buttons of the mouse. Each one uses its own
+skill, where the mouse is, until you let the key go. The two buttons of the mouse keep their skills: the right one shows the
+skill of the key only while the character uses it. It does not matter if you chose the skill for the left or the right button.
+An aura is the exception: it stays on the right button, because it only works there. In towns, the keys use only the skills
+that work there, and over a panel or the bar they do nothing.
+
+To give a key to a skill, click one of the two skill buttons of the bar, hold the mouse over a skill and press the key.
 
 X opens a town portal with a tome or a scroll of the backpack. F drinks a rejuvenation potion of the backpack: a full one when
 you have less than 65% of your life, and a small one otherwise.
@@ -206,8 +210,10 @@ item hints and the menu over them, and two calls made just before the game uses 
 For the loot, three calls change: the two that write the name of an item on the ground, and the one that finds a place for a
 label. For a hidden item, the last one answers that there is no place, and the game leaves that label out by itself.
 
-For the shortcuts, the 17 jumps to the function that selects a skill go through the plugin. After the game selects the skill,
-the plugin calls the function that handles a click of the right button, and again when the key goes up.
+For the shortcuts, the 17 jumps to the function that selects a skill go through the plugin. The plugin
+remembers the skill of the right button, lets the game put the skill of the key there, and presses the right button for the
+game. When the key goes up and the character is done, the plugin gives the button its own skill back, with the same command
+that the game sends when you choose a skill.
 
 D2GL draws dark boxes and texts after all lines. So the box behind the menu has holes where lines paint an icon or a frame.
 

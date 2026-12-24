@@ -107,6 +107,24 @@ struct Inventory {
 	int32_t   gridCount;
 };
 
+struct SkillRow {
+	uint16_t id;
+	uint16_t unknown2;
+	uint32_t flags;
+};
+
+struct Skill {  // one that a character has
+	const SkillRow* row;
+	Skill*          next;
+	uint32_t        unknown8[11];
+	int32_t         item;  // the id of the one that gives it, or -1
+};
+
+struct SkillList {
+	uint32_t unknown0[2];
+	Skill *  left, *right;  // of the buttons of the mouse
+};
+
 struct Unit {  // a character, monster, object or item
 	uint32_t   type;
 	uint32_t   row;  // of the table for its type
@@ -115,12 +133,15 @@ struct Unit {  // a character, monster, object or item
 	uint32_t   mode;
 	uint32_t   unknown14[19];
 	Inventory* inventory;
-	uint32_t   unknown64[33];
+	uint32_t   unknown64[17];
+	SkillList* skills;
+	uint32_t   unknownAC[15];
 	Unit*      nextInRoom;
 };
 
 static_assert(offsetof(Unit, id) == 0x0C && offsetof(Unit, mode) == 0x10);
 static_assert(offsetof(Unit, inventory) == 0x60 && offsetof(Unit, nextInRoom) == 0xE8);
+static_assert(offsetof(Unit, skills) == 0xA8 && offsetof(Skill, item) == 0x34 && offsetof(SkillList, right) == 0x0C);
 static_assert(offsetof(Inventory, grids) == 0x14 && offsetof(Inventory, gridCount) == 0x18);
 static_assert(offsetof(ItemGrid, width) == 8 && offsetof(ItemGrid, items) == 0x0C && sizeof(ItemGrid) == 0x10);
 static_assert(offsetof(PresetUnit, type) == 0x14 && offsetof(PresetUnit, y) == 0x18);
@@ -152,6 +173,8 @@ constexpr size_t MONSTERS = 0xA78, MONSTER_COUNT = 0xA80, MONSTER_SIZE = 0x1A8, 
 constexpr size_t SUPER_UNIQUES = 0xAD4, SUPER_UNIQUE_COUNT = 0xADC, SUPER_UNIQUE_SIZE = 0x34, SUPER_UNIQUE_TITLE = 2;
 
 constexpr uint32_t UNIT_MONSTER = 1, UNIT_ITEM = 4;  // townspeople and mercenaries are monsters too
+constexpr uint32_t PLAYER_NEUTRAL = 1, PLAYER_WALKS = 2, PLAYER_RUNS = 3, PLAYER_IS_HIT = 4, PLAYER_NEUTRAL_IN_TOWN = 5, PLAYER_WALKS_IN_TOWN = 6;
+constexpr uint32_t SKILL_PASSIVE = 1 << 4, SKILL_AURA = 1 << 5, SKILL_IN_TOWN = 1 << 8;  // flags of a skill
 constexpr uint32_t MONSTER_DYING = 0, MONSTER_DEAD = 12;  // modes of a monster
 constexpr int      ALIGNMENT_GOOD = 2;                     // the mercenary and the summoned creatures
 constexpr uint32_t ITEM_STORED = 0, ITEM_ON_GROUND = 3, ITEM_FALLING = 5;  // modes of an item
@@ -166,6 +189,7 @@ constexpr uint32_t COMMAND_HOLD_FROM_BELT     = 0x24;  // unit id; the item goes
 constexpr uint32_t COMMAND_HOLD_FROM_BACKPACK = 0x19;  // unit id
 constexpr uint32_t COMMAND_PLACE_IN_BELT      = 0x23;  // unit id, slot
 constexpr uint32_t COMMAND_PLACE_IN_BACKPACK  = 0x18;  // unit id, column, row, page
+constexpr uint32_t COMMAND_SELECT_SKILL       = 0x3C;  // skill id, and the id of its item or -1
 constexpr uint32_t COMMAND_USE_FROM_BACKPACK  = 0x20;  // unit id, and the place of the character
 constexpr uint32_t COMMAND_DROP               = 0x17;  // unit id; from the cursor to the ground
 constexpr int      BODY_BELT      = 8;  // the place of the worn belt
@@ -396,8 +420,10 @@ struct SkillApi {
 	void(__fastcall* selectSkill)(int slot);
 	int(__fastcall* clickWorld)(int action, int x, int y, int keys);  // returns 1 while the game should repeat it
 	int(__stdcall* getClickKeys)();                                  // whether Shift and Ctrl change the click
+	void(__stdcall* setRightSkill)(Unit*, int id, int item);          // only on the screen; the command does the rest
+	void(__fastcall* sendIdAndSlot)(uint32_t command, uint32_t id, uint32_t slot);
 	int*           lastSlot;     // the slot of the last skill that a key selected
-	const int*     isLeftSkill;  // by slot
+	int*           isLeftSkill;  // by slot
 	int *          leftHeld, *rightHeld, *released, *waiting, *lastButton;
 	const int*     openPanels;  // 1 on the right, 2 on the left, 3 on both sides
 	const int*     chatOn;
@@ -500,6 +526,7 @@ constexpr Check CHECKS[] = {
 	{ 0x0B9A00, { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x18, 0x83, 0x3D, 0x5C, 0x54, 0x7C, 0x00 } },
 	{ 0x0527D0, { 0x55, 0x8B, 0xEC, 0x81, 0xEC, 0x2C, 0x02, 0x00, 0x00, 0x83, 0x2D, 0x58 } },
 	{ 0x062D00, { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x24, 0x56, 0x8B, 0xF1, 0xB9, 0x09, 0x00 } },
+	{ 0x243C50, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x0C, 0x85, 0xC0, 0x7C, 0x20, 0x8B, 0x0D } },
 	{ 0x04BEC0, { 0x33, 0xC0, 0x39, 0x05, 0x5C, 0x06, 0x7A, 0x00, 0x74, 0x05, 0xB8, 0x08 } },
 	{ 0x0AA030, { 0x55, 0x8B, 0xEC, 0x51, 0x53, 0x57, 0x8B, 0xF9, 0x83, 0x3C, 0xBD, 0xC8 } },
 	{ 0x04C2C0, { 0x83, 0x3D, 0x1C, 0x06, 0x7A, 0x00, 0x00, 0xC7, 0x05, 0xBC, 0xF2, 0x70 } },
@@ -693,6 +720,8 @@ inline auto LoadSkillApi(uintptr_t base) -> SkillApi {
 	at(api.selectSkill, 0x0AA030);
 	at(api.clickWorld, 0x062D00);
 	at(api.getClickKeys, 0x04BEC0);
+	at(api.setRightSkill, 0x243C50);
+	at(api.sendIdAndSlot, 0x0786A0);
 	at(api.lastSlot, 0x3C0708);
 	at(api.isLeftSkill, 0x3C07B8);
 	at(api.leftHeld, 0x3A0658);
