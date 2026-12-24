@@ -11,6 +11,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import automap_table
 import build_mod
 import clean_style
+import markers
+import objects_table
 import parchment_style
 from dc6 import Dc6, Frame, read_dc6, write_dc6
 
@@ -201,6 +203,39 @@ class ParchmentStyleTest(unittest.TestCase):
     def test_small_floor_covers_its_tile(self):
         small = parchment_style.small_icon(self.draw((60, 60, 200)), is_floor=True)
         self.assertTrue(small[1][clean_style.tile_diamond(16, 8)].all())
+
+
+class MarkersTest(unittest.TestCase):
+    def test_markers_fit_both_sheets(self):
+        for art in build_mod.MARKERS.values():
+            for cell in (build_mod.LARGE_CELL, build_mod.SMALL_CELL):
+                self.assertTrue(markers.marker_icon(art, *cell)[1].any())
+
+    def test_exit_gets_an_arrow_even_at_the_edge_of_the_icon(self):
+        for x in (0, 15):
+            passage = np.zeros((32, 16), bool)
+            passage[20:26, x] = True
+            rgb, mask = markers.exit_icon(empty_icon(), passage)
+            self.assertEqual(mask.sum(), sum(code != "." for row in markers.ARROW[0] for code in row))
+            self.assertIn(list(markers.COLORS["G"]), rgb.reshape(-1, 3).tolist())
+
+
+class ObjectsTableTest(unittest.TestCase):
+    ROWS = (("Chest3", 4, 0), ("casket", 4, 0), ("Barrel", 5, 0), ("Shrine", 2, 310), ("Hellforge", 49, 0))
+
+    def setUp(self):
+        self.text = "\r\n".join(["Name\tOperateFn\tAutoMap", *("\t".join(map(str, row)) for row in self.ROWS)]).encode()
+        self.table = len(self.ROWS).to_bytes(4, "little") + b"".join(
+            bytes(range(200)) + bytes(244) + row[2].to_bytes(4, "little") for row in self.ROWS)
+
+    def test_only_useful_objects_without_an_icon_change(self):
+        out = objects_table.show_objects(self.table, self.text, chest=1, loot=2, quest=3, exit_=4)
+        self.assertEqual([int.from_bytes(out[448 + 448 * k:452 + 448 * k], "little") for k in range(5)], [1, 2, 0, 310, 3])
+        self.assertEqual(sum(a != b for a, b in zip(out, self.table)), 3)
+
+    def test_rejects_tables_of_different_versions(self):
+        with self.assertRaises(ValueError):
+            objects_table.show_objects(self.table, self.text.replace(b"310", b"311"), 1, 2, 3, 4)
 
 
 class BuildModTest(unittest.TestCase):

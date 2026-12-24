@@ -5,7 +5,7 @@ A personal, offline mod for the original Diablo II: Lord of Destruction.
 | Component | What it does | Status |
 |---|---|---|
 | [Map Target](plugins/map-target/README.md) | Locks a place on the automap and shows an on-screen indicator to it | For Resurrected only; must be rewritten for the original game |
-| [Automap tool](tools/automap/README.md) | Redraws the automap as a parchment map | Icons load in 1.14d; parchment style, floors and mini map not checked yet |
+| [Automap tool](tools/automap/README.md) | Redraws the automap as a parchment map | Parchment style works in 1.14d; markers, chests and mini map not checked yet |
 
 ![Map Target in a simulated scene](docs/images/map-target-simulated.png)
 

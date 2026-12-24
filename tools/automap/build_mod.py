@@ -6,7 +6,7 @@
   python3 build_mod.py EXTRACTED_DIR OUTPUT_DIR --waypoint-only # quick in-game check
 
 EXTRACTED_DIR must contain data/global/ui/automap/*.dc6, data/global/excel/automap.txt and
-data/global/palette/act1/pal.dat.
+data/global/palette/act1/pal.dat. With objects.bin and objects.txt from Patch_D2.mpq, the map also shows chests.
 Copy the resulting data folder into a copy of the game folder and start Game.exe with -direct.
 """
 import argparse
@@ -17,6 +17,8 @@ import numpy as np
 
 import automap_table
 import clean_style
+import markers
+import objects_table
 import parchment_style
 from dc6 import Dc6, read_dc6, read_palette, write_dc6
 
@@ -29,6 +31,14 @@ WAYPOINT_FRAME = 307
 TREE_OF_INIFUSS_FRAME = 313
 LAND_FRAMES = (19, 189, 222, 260)  # guide tiles that the game never shows
 FLOOR_FRAME = LAND_FRAMES[0]
+CHEST_FRAME, LOOT_FRAME, EXIT_FRAME, QUEST_FRAME = 376, 435, 599, 616  # also unused guide tiles
+MARKERS = {CHEST_FRAME: markers.CHEST, LOOT_FRAME: markers.LOOT, EXIT_FRAME: markers.ARROW, QUEST_FRAME: markers.QUEST}
+# Icons of the exits. An exit made of several icons is listed once, so that it gets one arrow.
+EXIT_FRAMES = {30, 32, 36, 37, 44, 56, 58, 72, 87, 99, 106, 108, 176, 177, 223, 228, 239, 248, 249, 251, 253, 255, 261,
+               263, 265, 339, 366, 374, 375, 393, 432, 437, 439, 446, 449, 452, 455, 458, 597, 610, 693, 694, 1077, 1346,
+               1347, 1352, 1353, 1371, 1373, 1377, 1398, 1404, 1419, 1421, 1450, 1453, 1465, 1472}
+# Shrines, wells, the stash and quest objects, from the AutoMap column of objects.txt.
+USABLE_FRAMES = {304, 305, 306, 309, 310, 313, 314, 315, 316, 318, 319, 427, 1467, 1468}
 STYLES = ("parchment", "clean")
 ACT_SPECIFIC_COLORS = slice(225, 255)  # these palette entries change from act to act
 
@@ -91,17 +101,30 @@ def draw_parchment(large: Dc6, small: Dc6, palette: np.ndarray, table: list, see
             icon = parchment_style.land_icon(number, *LARGE_CELL)
         elif number == WAYPOINT_FRAME:
             icon = parchment_style.over(parchment_style.land_icon(number, *LARGE_CELL), clean_style.waypoint_icon(*LARGE_CELL))
+        elif number in MARKERS:
+            icon = markers.marker_icon(MARKERS[number], *LARGE_CELL)
+            if number in (CHEST_FRAME, LOOT_FRAME):  # their colors are close to the walls
+                icon = markers.add_halo(icon)
         else:
             icon = parchment_style.draw_icon(number, palette[cell], cell != 0, is_tree, is_floor)
-        set_pixels(frame, parchment_style.see_through(icon) if see_through else icon, LARGE_CELL[0], palette)
+            if number in USABLE_FRAMES:
+                icon = markers.add_halo(icon)
+        shown = parchment_style.see_through(icon) if see_through else icon
+        passage = clean_style.color_families(palette[cell]) == "purple"
+        passage &= cell != 0
+        set_pixels(frame, markers.exit_icon(shown, passage) if number in EXIT_FRAMES else shown, LARGE_CELL[0], palette)
         if number >= len(small.frames):
             continue
         if number == WAYPOINT_FRAME:
             icon = parchment_style.over(parchment_style.land_icon(number, *SMALL_CELL), clean_style.waypoint_icon(*SMALL_CELL))
         elif number in LAND_FRAMES:
             icon = parchment_style.land_icon(number, *SMALL_CELL)
+        elif number in MARKERS:
+            icon = markers.marker_icon(MARKERS[number], *SMALL_CELL)
         else:
             icon = parchment_style.small_icon(icon, is_floor)
+            if number in EXIT_FRAMES:
+                icon = markers.exit_icon(icon, passage[::2, ::2] | passage[1::2, 1::2])
         set_pixels(small.frames[number], icon, SMALL_CELL[0], palette)
 
 
@@ -154,6 +177,13 @@ def build(source: Path, output: Path, name: str, style: str = "parchment", see_t
     files = {f"{AUTOMAP_DIR}/MaxiMap.dc6": write_dc6(large), f"{AUTOMAP_DIR}/MaxiMapS.dc6": write_dc6(small)}
     if not waypoint_only:
         files[f"{TABLE_DIR}/automap.bin"] = automap_table.write_bin(table)
+    if style == "parchment" and not waypoint_only:
+        objects, objects_text = (find_file(source, f"{TABLE_DIR}/objects.{kind}") for kind in ("bin", "txt"))
+        if objects and objects_text:
+            files[f"{TABLE_DIR}/objects.bin"] = objects_table.show_objects(
+                objects.read_bytes(), objects_text.read_bytes(), CHEST_FRAME, LOOT_FRAME, QUEST_FRAME, EXIT_FRAME)
+        else:
+            print("note: objects.bin or objects.txt not found, so chests will not show on the map", file=sys.stderr)
     for relative, data in files.items():
         target = output / name / relative
         target.parent.mkdir(parents=True, exist_ok=True)

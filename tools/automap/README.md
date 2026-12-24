@@ -9,7 +9,11 @@ The default style is an old parchment map, drawn in ink:
 - bridges and paved floors are planks, and forests are small trees;
 - walls are dark with ink edges, and cliffs and tall buildings are engraved;
 - tents, chests, shrines and other drawings keep their colors, but brighter;
-- passages are green, doors are orange, and the waypoint has a new icon.
+- every exit has a green arrow above it, doors are orange, and the waypoint has a new icon;
+- shrines, wells, the stash and quest objects have a light ring;
+- chests, smaller loot and more quest objects also show on the map, through `objects.bin`.
+
+An opened chest stays on the map. The markers are in `markers.py` and the list of objects is in `objects_table.py`.
 
 Areas with lava or an abyss (Arcane Sanctuary, most of Act 4, some of Act 5) get no parchment,
 because the table does not tell their ground from their empty tiles.
@@ -28,6 +32,7 @@ Requires Python 3.10+ with `numpy`. `preview_styles.py` also needs `Pillow`.
 1. Extract these files from your own game with [Ladik's MPQ Editor](http://www.zezula.net/en/mpq/main.html),
    and put them together in one `data` folder:
    - from `d2exp.mpq`: `data/global/ui/automap/` and `data/global/excel/automap.txt`
+   - from `Patch_D2.mpq` (optional, to show chests): `data/global/excel/objects.bin` and `objects.txt`
    - from `d2data.mpq`: `data/global/palette/act1/pal.dat`
 2. Check that the game loads these icons, by changing only the waypoint:
    ```bash
@@ -41,7 +46,10 @@ Requires Python 3.10+ with `numpy`. `preview_styles.py` also needs `Pillow`.
    Delete that `data` folder to go back to the original map.
 
 The waypoint test works in the original game, version 1.14d. The clean style also loads there.
-The parchment style, the added floors and the mini map have not been checked in the game yet.
+The parchment style and its floors also work there. The markers, the chests and the mini map have not been checked yet.
+
+The game saves the explored map with each character. Places explored before you install the mod get their floor
+when you walk through them again.
 
 Icons can only use the palette colors that every act shares, so the final colors differ slightly from the preview.
 
