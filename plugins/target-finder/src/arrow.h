@@ -38,10 +38,11 @@ inline auto ClipLine(Point& from, Point& to, const RECT& area) -> bool {
 	return true;
 }
 
-constexpr int COLOR_BY_KIND[] = { 155, 111, 153, 101, 129 };  // palette colors that are the same in every act
+constexpr int COLOR_BY_KIND[] = { 155, 111, 153, 101, 129, 32 };  // palette colors that are the same in every act
 constexpr int OUTLINE         = 172;
 constexpr int FONT            = 6;
 constexpr int TEXT_WHITE      = 0;
+constexpr int LINE_HEIGHT     = 14;
 constexpr int RADIUS_X = 120, RADIUS_Y = 75;  // the arrow moves on this ellipse around the character
 constexpr int CHARACTER_HEIGHT = 40;          // half of the character, so that the ellipse is around its middle
 
@@ -87,6 +88,11 @@ private:
 	RECT               m_screen;
 };
 
+// The point of the world under a point of the automap, in subtiles.
+inline auto AutomapToWorld(const d2::DrawApi& draw, Point screen) -> Point {
+	return PixelsToWorld((screen.x - 8 + *draw.automapX) * *draw.automapScale, (screen.y + 8 + *draw.automapY) * *draw.automapScale);
+}
+
 inline void DrawOnAutomap(const d2::DrawApi& draw, Point player, Point target, int color) {
 	if (*draw.automapOn == 0 || *draw.automapScale <= 0) return;
 	const auto place = [&](Point pixels) {
@@ -107,7 +113,8 @@ inline void DrawOnAutomap(const d2::DrawApi& draw, Point player, Point target, i
 	draw.line(end.x, end.y + 4, end.x - 4, end.y, color, 0xFF);
 }
 
-inline void DrawTarget(const d2::DrawApi& draw, d2::Unit* player, const Target& target) {
+// The destination is the area at the end of the route, or null.
+inline void DrawTarget(const d2::DrawApi& draw, d2::Unit* player, const Target& target, const wchar_t* destination = nullptr) {
 	const Point   from  = { draw.unitX(player), draw.unitY(player) };
 	const Point   to    = WorldToPixels(target.x, target.y);
 	const int     color = COLOR_BY_KIND[target.kind];
@@ -116,6 +123,14 @@ inline void DrawTarget(const d2::DrawApi& draw, d2::Unit* player, const Target& 
 
 	wchar_t label[80];
 	swprintf(label, std::size(label), L"%ls  %d m", target.name, DistanceInMeters(PixelsToWorld(from.x, from.y), { target.x, target.y }));
+	const auto drawLabels = [&](Point position, bool above) {
+		if (!destination) return painter.Label(label, position);
+		wchar_t route[80];
+		swprintf(route, std::size(route), L"to %ls", destination);
+		if (above) position.y -= LINE_HEIGHT;
+		painter.Label(label, position);
+		painter.Label(route, { position.x, position.y + LINE_HEIGHT });
+	};
 	const Point  camera = { draw.cameraX(), draw.cameraY() };
 	const double dx = to.x - from.x, dy = to.y - from.y;
 	const double reach = std::hypot(dx / RADIUS_X, dy / RADIUS_Y);  // 1 on the ellipse
@@ -123,14 +138,14 @@ inline void DrawTarget(const d2::DrawApi& draw, d2::Unit* player, const Target& 
 		// The target is close: point down at it.
 		const Point tip = { to.x - camera.x, to.y - camera.y - 30 };
 		painter.Arrow(tip, 0, 1, color);
-		painter.Label(label, { tip.x, tip.y - 38 });
+		drawLabels({ tip.x, tip.y - 38 }, true);
 		return;
 	}
 	const Point center = { from.x - camera.x, from.y - camera.y - CHARACTER_HEIGHT };
 	const Point tip    = { center.x + static_cast<int>(std::lround(dx / reach)), center.y + static_cast<int>(std::lround(dy / reach)) };
 	const double length = std::hypot(dx, dy);
 	painter.Arrow(tip, dx / length, dy / length, color);
-	painter.Label(label, { tip.x, dy < 0 ? tip.y - 10 : tip.y + 24 });
+	drawLabels({ tip.x, dy < 0 ? tip.y - 10 : tip.y + 24 }, dy < 0);
 }
 
 }

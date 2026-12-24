@@ -3,10 +3,10 @@
 A plugin for the original Diablo II: Lord of Destruction, version 1.14d, in single player.
 
 It reveals the whole automap of the area where you are, with its exits, waypoint, chests and quest objects.
-It also lets you pick a target in that area and follow an arrow to it.
+It also lets you pick a target in that area, or an important area of the act, and follow an arrow to it.
 
-Revealing the map works in the running game. The arrow passes its tests with a fake game, but has not been tested in a
-running game yet.
+Revealing the map and the arrow to a target work in the running game. The routes to other areas and the marked points pass
+their tests with a fake game, but have not been tested in a running game yet.
 
 ## Install
 
@@ -23,6 +23,8 @@ To uninstall, delete both files.
 | --- | --- |
 | F11 | Reveal the automap of the current area |
 | F9 | Go to the next target of the current area |
+| Ctrl + F9 | Go to the next important area of the act, in the order of the story |
+| Middle mouse button | Mark the point under the mouse on the open automap |
 | Shift + F9 | Hide the arrow |
 
 The targets come in this order: quest objects, exits, waypoint, bosses with a fixed place, special chests.
@@ -31,7 +33,11 @@ In each group, the first one is the closest to where you were when you first pre
 The arrow turns around your character and shows the name and the distance. When the target is close, the arrow points down
 at it. If the automap is open, it shows a line to the target. The arrow points in a straight line, not along the path.
 
-`target-finder.ini` changes the keys, or reveals each area when you enter it.
+On the way to another area, the arrow points at the exit that leads there, and changes by itself in each new area. In the
+last area it points at the quest object or the boss, if the map places one. The way does not use waypoints or portals that
+open during the game, so Canyon of the Magi and the temple of Nihlathak are not reachable from their towns.
+
+`target-finder.ini` changes the keys, turns off the marks, or reveals each area when you enter it.
 
 If something goes wrong, `target-finder.log`, in the same folder, says what happened.
 

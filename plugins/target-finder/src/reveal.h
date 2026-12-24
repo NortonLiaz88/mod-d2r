@@ -33,6 +33,13 @@ inline auto RevealObjects(const d2::Api& game, const d2::Room2& room, d2::Automa
 	return count;
 }
 
+// Right after a change of area the game may still show the map of the previous one.
+inline auto IsAreaReady(const d2::Api& game, const d2::Level& level) -> bool {
+	const auto* layer = *game.layer;
+	const auto* info  = layer && *game.act ? game.getLayerInfo(level.number) : nullptr;
+	return level.firstRoom && info && info->layer == layer->number;
+}
+
 // Must run on the game's main thread, between two game steps.
 inline auto RevealCurrentLevel(const d2::Api& game) -> RevealResult {
 	RevealResult result;
@@ -42,10 +49,7 @@ inline auto RevealCurrentLevel(const d2::Api& game) -> RevealResult {
 	auto* room2  = room1 ? room1->room2 : nullptr;
 	auto* level  = room2 ? room2->level : nullptr;
 	auto* layer  = *game.layer;
-	if (!level || !level->firstRoom || !layer || !*game.act) return result;
-	// Right after a change of area the game may still show the map of the previous one.
-	const auto* info = game.getLayerInfo(level->number);
-	if (!info || info->layer != layer->number) return result;
+	if (!level || !IsAreaReady(game, *level)) return result;
 
 	for (auto* room = level->firstRoom; room; room = room->next) {
 		const LoadedRoom loaded(game, *room);

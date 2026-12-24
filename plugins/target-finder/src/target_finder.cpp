@@ -4,6 +4,7 @@
 #include "arrow.h"
 #include "game.h"
 #include "reveal.h"
+#include "routes.h"
 #include "targets.h"
 
 #include <cstdarg>
@@ -23,16 +24,23 @@ d2::Api     g_game;
 d2::DrawApi g_draw;
 uintptr_t   g_base    = 0;
 bool        g_greeted = false;
-Key         g_revealKey { VK_F11 }, g_targetKey { VK_F9 };
+Key         g_revealKey { VK_F11 }, g_targetKey { VK_F9 }, g_markKey { VK_MBUTTON };
+bool        g_marks     = true;
 bool        g_waiting   = false;  // the key was pressed, but the area is not ready
 DWORD       g_waitEnd   = 0;
 bool        g_auto      = false;
 uint32_t    g_lastLevel = 0;
 
-std::vector<target_finder::Target> g_targets;  // the targets of the area g_targetLevel
+std::vector<target_finder::Target> g_targets;            // the targets of the area g_targetLevel
 uint32_t                           g_targetLevel = 0;
-size_t                             g_selected    = 0;
+size_t                             g_selected    = 0;      // in g_targets
+bool                               g_choosing    = false;  // the arrow follows the one that the key selected
+target_finder::Target              g_current {};           // where the arrow points
 bool                               g_following   = false;
+uint32_t                           g_destination = 0;      // the area at the end of the route, or 0
+target_finder::Target              g_destinationName {};
+bool                               g_routeWaiting = false;  // the player entered an area that is not ready
+DWORD                              g_routeStart   = 0;
 void (*g_nextDrawing)()                          = nullptr;  // the function that the game called at this point
 
 wchar_t   g_folder[MAX_PATH];
@@ -90,27 +98,87 @@ void ForgetTargets() {
 	g_targets.clear();
 	g_targetLevel = 0;
 	g_following   = false;
+	g_choosing    = false;
+}
+
+void Follow(const target_finder::Target& target) {
+	g_current   = target;
+	g_following = true;
+}
+
+void PrintWithName(const wchar_t* format, const wchar_t* name, int color) {
+	wchar_t text[128];
+	swprintf(text, 128, format, name);
+	g_game.print(text, color);
+}
+
+void CollectOnce(d2::Unit* player, const d2::Level& level) {
+	if (g_targetLevel == level.number) return;
+	const auto position = target_finder::PixelsToWorld(g_draw.unitX(player), g_draw.unitY(player));
+	g_targets           = target_finder::CollectTargets(g_game, level, position.x, position.y);
+	g_targetLevel       = level.number;
+	Log("area %u: %u targets, player at %d,%d", level.number, static_cast<unsigned>(g_targets.size()), position.x, position.y);
+	for (const auto& target : g_targets) Log("  %ls (kind %d) at %d,%d", target.name, target.kind, target.x, target.y);
 }
 
 void SelectNextTarget(d2::Unit* player, const d2::Level& level) {
-	if (*g_game.mode > d2::LAST_OFFLINE_MODE) {
-		g_game.print(L"Target Finder works only in single player.", COLOR_RED);
-		return;
-	}
-	if (g_targetLevel != level.number) {
-		const auto position = target_finder::PixelsToWorld(g_draw.unitX(player), g_draw.unitY(player));
-		g_targets           = target_finder::CollectTargets(g_game, level, position.x, position.y);
-		g_targetLevel       = level.number;
-		g_following         = false;
-		Log("area %u: %u targets, player at %d,%d", level.number, static_cast<unsigned>(g_targets.size()), position.x, position.y);
-		for (const auto& target : g_targets) Log("  %ls (kind %d) at %d,%d", target.name, target.kind, target.x, target.y);
-	}
+	g_destination = 0;
+	CollectOnce(player, level);
 	if (g_targets.empty()) {
+		g_following = false;
 		g_game.print(L"No targets in this area.", COLOR_RED);
 		return;
 	}
-	g_selected  = g_following ? (g_selected + 1) % g_targets.size() : 0;
-	g_following = true;
+	g_selected = g_choosing ? (g_selected + 1) % g_targets.size() : 0;
+	g_choosing = true;
+	Follow(g_targets[g_selected]);
+}
+
+// Points at the exit to the destination or, in the last area, at the goal.
+void ContinueRoute(d2::Unit* player, const d2::Level& level) {
+	CollectOnce(player, level);
+	g_choosing  = false;
+	g_following = false;
+	if (level.number == g_destination) {
+		g_destination = 0;
+		PrintWithName(L"You arrived: %ls.", g_destinationName.name, COLOR_GREEN);
+		if (const auto* goal = target_finder::FindGoal(g_targets)) Follow(*goal);
+		return;
+	}
+	if (const auto* exit = target_finder::FindExitTowards(g_targets, g_destination)) {
+		Follow(*exit);
+		return;
+	}
+	Log("no exit from area %u to area %u", level.number, g_destination);
+	PrintWithName(L"No exit to %ls here.", g_destinationName.name, COLOR_RED);
+}
+
+void SelectNextDestination(d2::Unit* player, const d2::Level& level) {
+	g_destination = target_finder::NextDestination(level.number, g_destination);
+	if (g_destination == 0) {
+		g_following = false;
+		g_game.print(L"No destinations from this area.", COLOR_RED);
+		return;
+	}
+	g_destinationName.level = g_destination;
+	target_finder::SetLevelName(g_game, g_destinationName);
+	PrintWithName(L"Destination: %ls.", g_destinationName.name, COLOR_GREEN);
+	ContinueRoute(player, level);
+}
+
+// Marks the point of the automap under the mouse.
+void MarkPoint() {
+	const HWND window = GetForegroundWindow();
+	POINT      mouse;
+	RECT       client;
+	if (*g_draw.automapOn == 0 || *g_draw.automapScale <= 0) return;
+	if (!GetCursorPos(&mouse) || !ScreenToClient(window, &mouse) || !GetClientRect(window, &client) || !PtInRect(&client, mouse)) return;
+	const auto point = target_finder::AutomapToWorld(
+		g_draw, { static_cast<int>(mouse.x * *g_draw.screenWidth / client.right), static_cast<int>(mouse.y * *g_draw.screenHeight / client.bottom) });
+	target_finder::Target target { target_finder::Target::Mark, point.x, point.y, 0, L"Mark" };
+	g_destination = 0;
+	g_choosing    = false;
+	Follow(target);
 }
 
 // Game.exe calls this in each frame, after the automap and before the panels.
@@ -118,13 +186,17 @@ void OnDraw() {
 	if (g_following) {
 		auto*       player = g_game.getPlayer();
 		const auto* level  = CurrentLevel(player);
-		if (level && level->number == g_targetLevel) target_finder::DrawTarget(g_draw, player, g_targets[g_selected]);
+		const bool  onRoute = g_destination != 0 && g_current.level != g_destination;
+		if (level && level->number == g_lastLevel)
+			target_finder::DrawTarget(g_draw, player, g_current, onRoute ? g_destinationName.name : nullptr);
 	}
 	g_nextDrawing();
 }
 
+auto IsHeld(int code) -> bool { return (GetAsyncKeyState(code) & 0x8000) != 0; }
+
 auto IsPressed(Key& key, bool active) -> bool {
-	const bool down    = active && (GetAsyncKeyState(key.code) & 0x8000) != 0;
+	const bool down    = active && IsHeld(key.code);
 	const bool pressed = down && !key.down;
 	key.down           = down;
 	return pressed;
@@ -135,6 +207,7 @@ void OnMainLoop() {
 	const auto* level  = CurrentLevel(player);
 	if (!level) {
 		ForgetTargets();
+		if (!player) g_destination = 0;  // the game ended; without a room, the player is only between two areas
 		g_waiting   = false;
 		g_lastLevel = 0;
 		return;
@@ -148,12 +221,31 @@ void OnMainLoop() {
 	GetWindowThreadProcessId(GetForegroundWindow(), &process);
 	const bool active  = process == GetCurrentProcessId();
 	const bool reveal  = IsPressed(g_revealKey, active);
-	const bool entered = g_auto && level->number != g_lastLevel && *g_game.mode <= d2::LAST_OFFLINE_MODE;
+	const bool moved   = level->number != g_lastLevel;
+	const bool entered = g_auto && moved && *g_game.mode <= d2::LAST_OFFLINE_MODE;
 	g_lastLevel        = level->number;
-	if (level->number != g_targetLevel) ForgetTargets();
-	if (IsPressed(g_targetKey, active)) {
-		if (GetAsyncKeyState(VK_SHIFT) & 0x8000) g_following = false;
-		else SelectNextTarget(player, *level);
+	if (moved) {
+		ForgetTargets();
+		g_routeWaiting = g_destination != 0;
+		g_routeStart   = GetTickCount();
+	}
+	const bool next = IsPressed(g_targetKey, active), mark = IsPressed(g_markKey, active && g_marks);
+	if ((next || mark) && *g_game.mode > d2::LAST_OFFLINE_MODE) {
+		g_game.print(L"Target Finder works only in single player.", COLOR_RED);
+	} else if (next && IsHeld(VK_SHIFT)) {
+		g_following = g_choosing = false;
+		g_destination            = 0;
+	} else if (next && IsHeld(VK_CONTROL)) {
+		SelectNextDestination(player, *level);
+	} else if (next) {
+		SelectNextTarget(player, *level);
+	} else if (mark) {
+		MarkPoint();
+	}
+	// The map can take long to change, but the route needs only the rooms.
+	if (g_routeWaiting && (target_finder::IsAreaReady(g_game, *level) || GetTickCount() - g_routeStart > 2000)) {
+		g_routeWaiting = false;
+		if (g_destination != 0) ContinueRoute(player, *level);
 	}
 	if (reveal || entered) {
 		g_waiting = true;
@@ -185,6 +277,7 @@ void ReadSettings() {
 	swprintf(path, MAX_PATH + 32, L"%lstarget-finder.ini", g_folder);
 	g_revealKey.code = ReadKey(path, L"reveal", VK_F11);
 	g_targetKey.code = ReadKey(path, L"target", VK_F9);
+	g_marks          = GetPrivateProfileIntW(L"target", L"mark", 1, path) != 0;
 	g_auto           = GetPrivateProfileIntW(L"reveal", L"automatic", 0, path) != 0;
 }
 

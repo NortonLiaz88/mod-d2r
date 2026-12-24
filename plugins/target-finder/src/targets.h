@@ -11,10 +11,19 @@
 namespace target_finder {
 
 struct Target {
-	enum Kind { Quest, Exit, Waypoint, Boss, Chest } kind;  // also the order in which the key goes through them
+	enum Kind { Quest, Exit, Waypoint, Boss, Chest, Mark } kind;  // also the order in which the key goes through them
 	int      x, y;                                          // in subtiles
 	uint32_t level;                                         // for exits, the area on the other side
 	wchar_t  name[48];
+};
+
+struct Portal {  // an object that leads to another area
+	uint32_t id, from, to;
+};
+
+constexpr Portal PORTALS[] = {
+	{ 298, 54, 74 },    // from the palace cellar to the Arcane Sanctuary
+	{ 563, 131, 132 },  // from the Throne of Destruction to the Worldstone Chamber
 };
 
 struct NamedObject {
@@ -102,8 +111,15 @@ inline auto FindBoss(const d2::Api& game, uint32_t preset, Target& target) -> bo
 	return true;
 }
 
-inline auto FindObject(const d2::Api& game, uint32_t id, Target& target) -> bool {
+inline auto FindObject(const d2::Api& game, const d2::Room2& room, uint32_t id, Target& target) -> bool {
 	if (id >= d2::OBJECT_COUNT) return false;
+	for (const auto& portal : PORTALS) {
+		if (portal.id != id || portal.from != room.level->number) continue;
+		target.kind  = Target::Exit;
+		target.level = portal.to;
+		SetLevelName(game, target);
+		return true;
+	}
 	if (game.getObjectRow(id)[d2::OBJECT_ACTION_FIELD] == d2::ACTION_WAYPOINT) {
 		target.kind = Target::Waypoint;
 		SetName(target, L"Waypoint");
@@ -136,7 +152,7 @@ inline void CollectPresets(const d2::Api& game, const d2::Room2& room, std::vect
 		target.x = room.x * 5 + static_cast<int>(preset->x);
 		target.y = room.y * 5 + static_cast<int>(preset->y);
 		if (preset->type == d2::PRESET_EXIT ? !FindExit(game, room, preset->id, target)
-			: preset->type == d2::PRESET_OBJECT ? !FindObject(game, preset->id, target)
+			: preset->type == d2::PRESET_OBJECT ? !FindObject(game, room, preset->id, target)
 			: preset->type == d2::PRESET_MONSTER ? !FindBoss(game, preset->id, target)
 			: true) continue;
 		const bool repeated = std::any_of(targets.begin(), targets.end(), [&](const Target& other) {

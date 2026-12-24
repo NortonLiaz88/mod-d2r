@@ -1,5 +1,6 @@
 // Runs the target list and the drawing against a small fake game. With a file name as argument, it also saves the drawing.
 #include "../src/arrow.h"
+#include "../src/routes.h"
 
 #include <cstdio>
 #include <string>
@@ -134,6 +135,13 @@ static void TestDrawing(const char* file) {
 	SetPlayer(700, 300);
 	target_finder::DrawTarget(draw, nullptr, target);
 	CHECK(g_label == L"Cold Plains  0 m" && std::abs(center() - 400) < 8);
+	target_finder::DrawTarget(draw, nullptr, target, L"Den of Evil");
+	CHECK(g_label == L"to Den of Evil");
+	const auto marked = target_finder::AutomapToWorld(draw, { 500, 340 });
+	const auto pixels = target_finder::WorldToPixels(marked.x, marked.y);
+	CHECK(std::abs(pixels.x / scale - automapX + 8 - 500) <= 3 && std::abs(pixels.y / scale - automapY - 8 - 340) <= 3);
+	SetPlayer(700, 300);
+	target_finder::DrawTarget(draw, nullptr, target);
 	const int withMap = g_lines;
 	automapOn         = 0;
 	SetPlayer(700, 300);
@@ -152,6 +160,34 @@ static void TestDrawing(const char* file) {
 		fwrite(g_image.data(), 1, g_image.size(), out);
 		fclose(out);
 	}
+}
+
+static void TestRoutes() {
+	using namespace target_finder;
+	const auto toEye = DistancesTo(85);
+	CHECK(toEye[85] == 0 && toEye[76] == 1 && toEye[75] == 2 && toEye[83] == 7 && toEye[1] == UNREACHABLE);
+	// Every destination can be reached from the town, except the way through a portal that opens only in the game.
+	const uint32_t towns[] = { 1, 40, 75, 103, 109 };
+	int            reached = 0;
+	for (const auto town : towns) {
+		uint32_t destination = 0;
+		for (int i = 0; i < 20; ++i) {
+			const auto next = NextDestination(town, destination);
+			CHECK(next != 0 && next != town);
+			if (i > 0 && next == NextDestination(town, 0)) break;
+			destination = next;
+			++reached;
+		}
+	}
+	CHECK(reached == static_cast<int>(std::size(DESTINATIONS)) - 1);
+	CHECK(NextDestination(121, 0) == 124 && NextDestination(38, 0) == 0);
+
+	const std::vector<Target> targets { { Target::Quest, 0, 0, 0, L"quest" }, { Target::Exit, 0, 0, 76, L"Spider Forest" },
+		{ Target::Exit, 0, 0, 78, L"Flayer Jungle" }, { Target::Boss, 0, 0, 0, L"boss" } };
+	CHECK(FindExitTowards(targets, 85) == &targets[1]);
+	CHECK(FindExitTowards(targets, 102) == &targets[2]);
+	CHECK(FindExitTowards(targets, 37) == nullptr);
+	CHECK(FindGoal(targets) == &targets[0] && FindGoal({}) == nullptr);
 }
 
 int main(int count, char** arguments) {
@@ -208,6 +244,7 @@ int main(int count, char** arguments) {
 	game.act          = &g_act;
 	game.tables       = &g_tables;
 	TestTargets(game);
+	TestRoutes();
 	TestDrawing(count > 1 ? arguments[1] : nullptr);
 	puts(g_failures ? "FAILED" : "targets test passed");
 	return g_failures != 0;
