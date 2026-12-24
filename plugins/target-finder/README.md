@@ -9,8 +9,8 @@ It also picks up gold, organizes the backpack, and says which items to wear, put
 It gives the items on the ground clearer names, hides the ones without value, and tells you when a good one drops.
 A Christmas theme brings snow, lights and Santa hats. A menu inside the game turns each of these on or off.
 
-Revealing the map, the arrow, the routes to other areas, the way on foot, the potions, the gold, the backpack and the
-item hints work in the running game. The Santa hats work there too, also with a Glide wrapper (`-3dfx`). The marked points, the lights on the trees, the loot filter, the menu and the lines of status pass their tests with a fake game, but have
+Revealing the map, the arrow, the routes to other areas, the way on foot, the potions, the gold, the backpack, the
+item hints, the menu, the lines of status and the loot filter work in the running game. The Santa hats work there too, also with a Glide wrapper (`-3dfx`). The marked points, the lights on the trees, and the icons on the automap and in the menu pass their tests with a fake game, but have
 not been tested in a running game yet. The same goes for the icons of waypoints that the parchment map used to hide.
 
 ## Install
@@ -47,6 +47,23 @@ If the plugin finds no way, for example to a point in the water, the arrow and t
 On the way to another area, the arrow points at the exit that leads there and shows how many areas are left. It changes by itself in each new area. In the
 last area it points at the quest object or the boss, if the map places one. The way does not use waypoints or portals that
 open during the game, so Canyon of the Magi and the temple of Nihlathak are not reachable from their towns.
+
+### Icons on the automap
+
+Each area that you reveal, or search with F9, gets icons for its places. They keep showing until you leave the game:
+
+| Icon | Color | Place |
+| --- | --- | --- |
+| Scroll | Purple | Quest object |
+| Door | Yellow | Exit |
+| Portal | Blue | Waypoint |
+| Skull | Red | Boss |
+| Chest | Green | Special chest |
+| Pin | White | The point that you marked |
+| Rune, crown, armor | Orange, gold, green | A good rune, unique item or set item on the ground |
+
+Put the mouse over an icon to read its name. An icon stays after you open the chest or finish the quest.
+The menu turns the icons of the places off in the tab Map, and the ones of the items in the tab Loot.
 
 ### Menu
 
@@ -113,7 +130,7 @@ The names of the items on the ground change while you hold Alt, and under the mo
 
 - **Colors:** runes are orange, gems dark green, life potions red, mana potions blue and rejuvenation potions purple.
 - **Details:** `[ethereal, 4 sockets]` after the name, and the number of a rune. The level of the item is off at first.
-- **Good drops** have stars around the name, a message, a sound and a diamond on the automap. They are unique items, set
+- **Good drops** have stars around the name, a message, a sound and an icon on the automap. They are unique items, set
   items, and runes from Ral (8) on. An item that you drop yourself has no message.
 
 `Hide on the ground` leaves names out while you hold Alt. Each step also hides the ones of the steps before:
@@ -194,6 +211,7 @@ The addresses in `src/game.h` were checked in the disassembly of `Game.exe` 1.14
 Most were first found in [d2bs](https://github.com/noah-/d2bs/blob/master/D2Ptrs.h).
 
 The idea of the loot filter comes from [d2lootfilter](https://github.com/dschu012/d2lootfilter). The code here is new.
+The icons come from [game-icons.net](https://game-icons.net) (CC BY 3.0), made by Lorc, Delapouite and Caro Asercion. [Which one made each](icons/README.md).
 
 ## Build
 

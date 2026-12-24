@@ -1,8 +1,8 @@
 #pragma once
 // Changes how the names of the items on the ground look, hides the ones without value, and tells when a good one drops.
 // It never moves an item. The idea of the filter comes from d2lootfilter (https://github.com/dschu012/d2lootfilter).
-#include "arrow.h"
 #include "hints.h"
+#include "map_icons.h"
 
 #include <map>
 #include <optional>
@@ -136,9 +136,10 @@ inline auto StyleName(const LootSettings& settings, const Loot& item, std::wstri
 class LootWatch {
 public:
 	struct Mark {
-		Point      place;  // in pixels of the world
-		uint32_t   level;
-		Loot::Good good;
+		Point        place;  // in pixels of the world
+		uint32_t     level;
+		Loot::Good   good;
+		std::wstring name;
 	};
 	struct Drop {
 		d2::Unit*  unit;
@@ -163,7 +164,7 @@ public:
 				const auto good = GoodOf(settings, ReadLoot(items, game, loot, unit));
 				if (good == Loot::No) continue;
 				here.insert(unit->id);
-				m_marks[unit->id] = { { draw.unitX(unit), draw.unitY(unit) }, level, good };
+				m_marks[unit->id] = { { draw.unitX(unit), draw.unitY(unit) }, level, good, ReadName(game, unit) };
 				if (m_seen.insert(unit->id).second) drops.push_back({ unit, good });
 			}
 		}
@@ -177,10 +178,12 @@ public:
 		return drops;
 	}
 
-	void DrawMarks(const d2::DrawApi& draw, uint32_t level) const {
-		constexpr int COLORS[] = { 0, 108, 132, 155 };  // by Loot::Good
+	auto Icons(uint32_t level) const -> std::vector<MapIcon> {
+		constexpr Icon       ICONS[] = { {}, { ICON_UNIQUE, MAP_ICON, 108, 78 }, { ICON_SET, MAP_ICON, 132, 125 }, { ICON_RUNE, MAP_ICON, 104, 81 } };  // by Loot::Good
+		std::vector<MapIcon> icons;
 		for (const auto& [id, mark] : m_marks)
-			if (mark.level == level) DrawOnAutomap(draw, { mark.place }, COLORS[mark.good]);
+			if (mark.level == level) icons.push_back({ ICONS[mark.good], mark.place, mark.name });
+		return icons;
 	}
 
 private:

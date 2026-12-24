@@ -55,14 +55,14 @@ int main() {
 	bool first = false, second = true;
 	int  amount = 5, pressed = 0;
 	g_menu.tabs = {
-		{ L"One",
+		{ L"One", ICON_TAB_MAP,
 			{
 				{ MenuRow::Switch, L"First", [&](int) { first = !first; }, [&] { return first; }, {}, {} },
 				{ MenuRow::Note, L"A note", {}, {}, {}, {} },
 				{ MenuRow::Value, L"Amount", [&](int direction) { amount += direction; }, {}, [&] { return std::to_wstring(amount); }, [&] { return first; } },
 				{ MenuRow::Button, L"Press", [&](int) { ++pressed; }, {}, {}, {} },
 			} },
-		{ L"Two", std::vector<MenuRow>(11, { MenuRow::Switch, L"Second", [&](int) { second = !second; }, [&] { return second; }, {}, {} }) },
+		{ L"Two", nullptr, std::vector<MenuRow>(11, { MenuRow::Switch, L"Second", [&](int) { second = !second; }, [&] { return second; }, {}, {} }) },
 	};
 	// Closed, it takes nothing and draws nothing.
 	CHECK(!g_menu.Contains(DRAW, { 320, 200 }) && !g_menu.Press(VK_DOWN) && Find(L"First").x < 0 && g_lines == 0);

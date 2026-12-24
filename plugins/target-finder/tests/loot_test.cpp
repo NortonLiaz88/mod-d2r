@@ -78,6 +78,7 @@ static void PlaceOnGround() {
 int main() {
 	g_api.getFirstItem = GetFirstItem, g_api.getNextItem = GetNextItem, g_api.getCode = GetCode, g_api.getStat = GetStat;
 	g_game.getQuality = GetQuality, g_game.getFlags = GetFlags, g_game.isType = IsType, g_game.getItemRow = GetItemRow;
+	g_game.getName      = [](Unit*, wchar_t* text, int) __fastcall { wcscpy(text, L"\u00FFc4Shako"); };
 	g_loot.getItemLevel = GetItemLevel;
 	g_draw.unitX = UnitX, g_draw.unitY = UnitY;
 
@@ -140,17 +141,7 @@ int main() {
 		PlaceOnGround();
 		return watch.Update(settings, g_api, g_game, g_loot, g_draw, &g_player.unit, &g_room, 2).size();
 	};
-	static int  lines = 0;
-	const auto  marks = [&](uint32_t level = 2) {
-		static int  on = 1, scale = 1, x = 0, y = 0, width = 800, height = 600;
-		static RECT area { 0, 0, 800, 600 };
-		g_draw.automapOn = &on, g_draw.automapScale = &scale, g_draw.automapX = &x, g_draw.automapY = &y, g_draw.automapArea = &area;
-		g_draw.screenWidth = &width, g_draw.screenHeight = &height;
-		g_draw.line = [](int, int, int, int, int, int) __stdcall { ++lines; };
-		lines = 0;
-		watch.DrawMarks(g_draw, level);
-		return lines / 4;
-	};
+	const auto marks = [&](uint32_t level = 2) { return watch.Icons(level).size(); };
 	auto& unique = Add("cap ", { TYPE_ARMOR }, UNIQUE);
 	auto& own    = Add("cap ", { TYPE_ARMOR }, UNIQUE);
 	Add("cap ", { TYPE_ARMOR }, RARE);
@@ -158,6 +149,7 @@ int main() {
 	unique.unit.mode = ITEM_FALLING;
 	own.carried      = true;
 	CHECK(update() == 1 && update() == 0 && marks() == 1 && marks(3) == 0);
+	CHECK(watch.Icons(2)[0].name == L"Shako" && watch.Icons(2)[0].icon.rows == ICON_UNIQUE);
 	own.carried = false;  // the player drops it: a mark, without a message
 	CHECK(update() == 0 && marks() == 2);
 	unique.carried = true;

@@ -31,7 +31,7 @@ inline auto ClipLine(Point& from, Point& to, const RECT& area) -> bool {
 	return true;
 }
 
-constexpr int COLOR_BY_KIND[] = { 155, 111, 153, 101, 129, 32 };  // palette colors that are the same in every act
+constexpr int COLOR_BY_KIND[] = { 155, 111, 153, 98, 129, 32 };  // palette colors that are the same in every act
 constexpr int OUTLINE         = 172;
 constexpr int FONT            = 6;
 constexpr int TEXT_WHITE      = 0;
@@ -87,11 +87,13 @@ inline auto AutomapToWorld(const d2::DrawApi& draw, Point screen) -> Point {
 	return PixelsToWorld((screen.x - 8 + *draw.automapX) * *draw.automapScale, (screen.y + 8 + *draw.automapY) * *draw.automapScale);
 }
 
+// The other way around, from pixels of the world.
+inline auto WorldToAutomap(const d2::DrawApi& draw, Point pixel) -> Point {
+	return { pixel.x / *draw.automapScale - *draw.automapX + 8, pixel.y / *draw.automapScale - *draw.automapY - 8 };
+}
+
 inline void DrawOnAutomap(const d2::DrawApi& draw, const std::vector<Point>& pixels, int color) {
 	if (*draw.automapOn == 0 || *draw.automapScale <= 0) return;
-	const auto place = [&](Point pixel) {
-		return Point { pixel.x / *draw.automapScale - *draw.automapX + 8, pixel.y / *draw.automapScale - *draw.automapY - 8 };
-	};
 	RECT area   = *draw.automapArea;
 	area.left   = std::max(area.left, 0L);
 	area.top    = std::max(area.top, 0L);
@@ -103,11 +105,11 @@ inline void DrawOnAutomap(const d2::DrawApi& draw, const std::vector<Point>& pix
 	// The dark line below makes the way visible on the parchment.
 	for (const auto& [offset, lineColor] : { std::pair { 1, OUTLINE }, std::pair { 0, color } }) {
 		for (size_t i = 1; i < pixels.size(); ++i) {
-			const auto from = place(pixels[i - 1]), to = place(pixels[i]);
+			const auto from = WorldToAutomap(draw, pixels[i - 1]), to = WorldToAutomap(draw, pixels[i]);
 			line({ from.x, from.y + offset }, { to.x, to.y + offset }, lineColor);
 		}
 	}
-	const Point end = place(pixels.back());
+	const Point end = WorldToAutomap(draw, pixels.back());
 	line({ end.x - 4, end.y }, { end.x, end.y - 4 }, color);
 	line({ end.x, end.y - 4 }, { end.x + 4, end.y }, color);
 	line({ end.x + 4, end.y }, { end.x, end.y + 4 }, color);

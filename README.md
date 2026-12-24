@@ -29,7 +29,7 @@ The floor of a cave fills in as you explore it, or all at once with the Target F
 | Component | What it does | Status |
 |---|---|---|
 | [Map Target](plugins/map-target/README.md) | Locks a place on the automap and shows an on-screen indicator to it | For Resurrected only; must be rewritten for the original game |
-| [Target Finder](plugins/target-finder/README.md) | Reveals the automap of the current area, shows an arrow to the target or the area you pick, organizes the potions, the gold and the backpack, and says which items to keep or sell; filters the names of the items on the ground; shows the area level and the experience, has a menu in the game and a Christmas theme | For 1.14d; works in the running game; the loot filter, the menu, the lines of status and the lights on the trees are not checked there yet |
+| [Target Finder](plugins/target-finder/README.md) | Reveals the automap of the current area, shows an arrow to the target or the area you pick, organizes the potions, the gold and the backpack, and says which items to keep or sell; filters the names of the items on the ground; shows the area level and the experience, has icons on the automap, a menu in the game and a Christmas theme | For 1.14d; works in the running game; the new icons and the lights on the trees are not checked there yet |
 | [Automap tool](tools/automap/README.md) | Redraws the automap as a parchment map | Parchment style works in 1.14d; chests and mini map not checked yet |
 
 ![Map Target in a simulated scene](docs/images/map-target-simulated.png)
@@ -51,6 +51,8 @@ Do not commit files extracted from the game, or images made from them, except sc
 ## Credits
 
 The loot filter of Target Finder follows the idea of [d2lootfilter](https://github.com/dschu012/d2lootfilter). It uses no code of it.
+
+Its icons come from [game-icons.net](https://game-icons.net) under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). Icons made by Lorc, Delapouite and Caro Asercion; [the list](plugins/target-finder/icons/README.md) says who made each one. They were made smaller and recolored.
 
 Map Target uses the [D2RLoader Plugin SDK](https://github.com/D2RLoader/PluginSDK) under the [MIT license](THIRD_PARTY_NOTICES.txt).
 
