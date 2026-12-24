@@ -4,6 +4,7 @@
 #include "arrow.h"
 #include "backpack.h"
 #include "christmas.h"
+#include "cube.h"
 #include "game.h"
 #include "hats.h"
 #include "hints.h"
@@ -14,6 +15,7 @@
 #include "potions.h"
 #include "reveal.h"
 #include "routes.h"
+#include "stamina.h"
 #include "status.h"
 #include "targets.h"
 #include "tree_lights.h"
@@ -80,6 +82,14 @@ target_finder::LootWatch           g_lootWatch;
 DWORD                              g_lootTime  = 0;     // when the plugin looked for good items
 int                                g_hideLabel = 0;     // 1 leaves out the label that the game writes now
 target_finder::StatusSettings      g_status;
+target_finder::StaminaSaver        g_stamina;
+bool                               g_canSaveStamina = false, g_canEnlargeCube = false;  // the game is as the plugin expects there
+bool                               g_cubeWanted = false;  // the setting
+bool                               g_cubeOn     = false;  // the cube is large since the game started
+std::wstring                       g_cubeNames;           // characters with items in the new places
+target_finder::CubePanel           g_cubePanel;
+target_finder::SaveSize            g_saveSize;
+DWORD                              g_cubeTime = 0, g_saveWarningTime = 0;
 std::vector<target_finder::Hint>   g_hints;
 target_finder::Menu                g_menu;
 WPARAM                             g_menuTook  = 0;  // the key that the menu used last, until it is up
@@ -504,6 +514,16 @@ auto SettingsPath() -> std::wstring { return std::wstring(g_folder) + L"target-f
 void Save(const wchar_t* section, const wchar_t* name, const std::wstring& value) {
 	if (!WritePrivateProfileStringW(section, name, value.c_str(), SettingsPath().c_str())) Log("could not save %ls in [%ls]: error %lu", name, section, GetLastError());
 }
+// The state of the cube has its own file. A new version of the mod can replace the other one, and a cube that gets small
+// by accident could lose items.
+auto CubePath() -> std::wstring { return std::wstring(g_folder) + L"target-finder-cube.ini"; }
+
+auto SaveCube(const wchar_t* name, const std::wstring& value) -> bool {
+	if (WritePrivateProfileStringW(L"cube", name, value.c_str(), CubePath().c_str())) return true;
+	Log("could not save %ls of the cube: error %lu", name, GetLastError());
+	return false;
+}
+
 void Save(const wchar_t* section, const wchar_t* name, int value) { Save(section, name, std::to_wstring(value)); }
 
 void ToggleChristmas() {
@@ -586,6 +606,65 @@ void UseShortcuts(d2::Unit* player, uint32_t level, bool active) {
 	Log("shortcut: %s", portal ? "portal" : "rejuvenation");
 }
 
+// The folder of the characters. The game knows it, also when another mod moved it.
+auto SaveFolder() -> std::wstring {
+	char folder[1024] {};
+	reinterpret_cast<int(__fastcall*)(char*, int)>(g_base + d2::SAVE_FOLDER_FUNCTION)(folder, sizeof(folder));
+	wchar_t wide[1024] {};
+	MultiByteToWideChar(CP_ACP, 0, folder, -1, wide, std::size(wide));
+	std::wstring path = wide;
+	if (!path.empty() && path.back() != L'\\') path += L'\\';
+	return path;
+}
+
+void ToggleCube() {
+	if (!g_canEnlargeCube) return g_game.print(L"Another mod changes the cube, so it cannot be larger.", COLOR_RED);
+	if (g_cubeWanted && !g_cubeNames.empty()) {
+		g_game.print(L"First take all items out of the cube of:", COLOR_RED);
+		return g_game.print(g_cubeNames.substr(0, 100).c_str(), COLOR_RED);
+	}
+	if (!g_cubeWanted) {
+		SYSTEMTIME now;
+		GetLocalTime(&now);
+		wchar_t name[64];
+		swprintf(name, std::size(name), L"backup-before-large-cube-%04d-%02d-%02d", now.wYear, now.wMonth, now.wDay);
+		const auto folder = target_finder::BackUpCharacters(SaveFolder(), name);
+		if (folder.empty()) {
+			Log("cube: could not copy the characters");
+			return g_game.print(L"Could not copy your characters, so the cube stays the same.", COLOR_RED);
+		}
+		Log("cube: the characters are also in %ls", folder.c_str());
+		g_game.print(L"Your characters were copied to a new folder beside them.", COLOR_GREEN);
+	}
+	if (!SaveCube(L"large", g_cubeWanted ? L"0" : L"1")) return g_game.print(L"Could not save this setting, so the cube stays the same.", COLOR_RED);
+	g_cubeWanted = !g_cubeWanted;
+	g_game.print(g_cubeWanted == g_cubeOn ? L"The cube stays as it is." : L"Close Diablo and open it again to change the cube.", COLOR_GREEN);
+}
+
+// Remembers who has items in the new places, and says when the file of the character is almost full.
+void WatchCube(d2::Unit* player) {
+	constexpr DWORD INTERVAL = 1000, WARNING_INTERVAL = 120000;
+	const auto      now      = GetTickCount();
+	if (!g_cubeOn || now - g_cubeTime < INTERVAL || !player->inventory || !player->name || *g_game.mode > d2::LAST_OFFLINE_MODE) return;
+	g_cubeTime = now;
+	const std::string  name(player->name, strnlen(player->name, 16));
+	const std::wstring wideName(name.begin(), name.end());
+	if (const auto names = target_finder::ChangeName(g_cubeNames, wideName, target_finder::UsesNewPlaces(player->inventory)); names != g_cubeNames) {
+		g_cubeNames = names;
+		SaveCube(L"characters", g_cubeNames);
+	}
+	WIN32_FILE_ATTRIBUTE_DATA file {};
+	if (!GetFileAttributesExW((SaveFolder() + wideName + L".d2s").c_str(), GetFileExInfoStandard, &file)) return;  // not saved yet
+	const auto time = static_cast<int64_t>(file.ftLastWriteTime.dwHighDateTime) << 32 | file.ftLastWriteTime.dwLowDateTime;
+	const int  size = g_saveSize.Update(static_cast<int>(file.nFileSizeLow), time, target_finder::SaveSize::Measure(g_itemGame, g_hintGame, player->inventory));
+	if (size < target_finder::SaveSize::WARNING || (g_saveWarningTime != 0 && now - g_saveWarningTime < WARNING_INTERVAL)) return;
+	g_saveWarningTime = now;
+	wchar_t text[120];
+	swprintf(text, std::size(text), L"The file of this character is about %d%% full. When it is full, the game stops saving.", size * 100 / target_finder::SaveSize::MOST);
+	g_game.print(text, COLOR_RED);
+	g_game.print(L"Sell or drop some items.", COLOR_RED);
+}
+
 void OnMainLoop() {
 	auto*       player = g_game.getPlayer();
 	const auto* level  = CurrentLevel(player);
@@ -599,6 +678,8 @@ void OnMainLoop() {
 			g_lootWatch.Forget();
 			g_places.Forget();
 			g_quickCast.Forget(g_skillGame);
+			g_saveSize.Forget();
+			g_saveWarningTime = 0;
 			g_menu.Close();
 		}
 		g_waiting   = false;
@@ -615,6 +696,7 @@ void OnMainLoop() {
 		swprintf(text, std::size(text), L"Target Finder loaded. F%d opens the menu.", g_menuKey.code - VK_F1 + 1);
 		g_game.print(text, COLOR_GREEN);
 		if (g_christmas.enabled) g_game.print(L"Merry Christmas!", COLOR_RED);
+		if (g_cubeOn && *g_game.mode > d2::LAST_OFFLINE_MODE) g_game.print(L"The larger cube is only for single player. Do not use it here.", COLOR_RED);
 	}
 	DWORD process = 0;
 	GetWindowThreadProcessId(GetForegroundWindow(), &process);
@@ -670,6 +752,7 @@ void OnMainLoop() {
 		}
 	}
 	UseShortcuts(player, level->number, active);
+	WatchCube(player);
 	UpdateHints(player, *level);
 	if (reveal || entered) {
 		g_waiting = true;
@@ -770,6 +853,13 @@ void BuildMenu() {
 		potionRows.push_back({ MenuRow::Value, L"Belt column " + std::to_wstring(i + 1), change, {}, value, organizes });
 	}
 
+	constexpr static std::array<const wchar_t*, target_finder::STAMINA_CHOICES> STAMINA_WORDS = { L"Like the game", L"2 times", L"3 times", L"5 times", L"No limit" };
+	const auto changeStamina = [](int direction) {
+		g_stamina.choice = (g_stamina.choice + direction + target_finder::STAMINA_CHOICES) % target_finder::STAMINA_CHOICES;
+		Save(L"stamina", L"longer", target_finder::StaminaSaver::TIMES[g_stamina.choice]);
+	};
+	potionRows.push_back({ MenuRow::Value, L"Stamina lasts longer", changeStamina, {}, []() -> Text { return STAMINA_WORDS[g_stamina.choice]; }, [] { return g_canSaveStamina; } });
+
 	g_menu.tabs = {
 		{ L"Map", target_finder::ICON_TAB_MAP,
 			{
@@ -788,6 +878,9 @@ void BuildMenu() {
 				button(L"Organize the backpack now", [] {
 					if (auto* player = g_game.getPlayer(); player && player->inventory) SortBackpack(player);
 				}),
+				toggle(L"Larger Horadric Cube", [] { return g_cubeWanted; }, ToggleCube),
+				note(L"10 x 7 squares, after you open Diablo again"),
+				note(L"Turn it off before you remove this mod"),
 			} },
 		{ L"Loot", target_finder::ICON_TAB_LOOT,
 			{
@@ -840,6 +933,28 @@ void BuildMenu() {
 				note(L"with Ctrl: Christmas theme on or off"),
 			} },
 	};
+}
+
+// The game changes the stamina of a running player here. Only the player runs like this, not the monsters.
+auto __stdcall OnStamina(d2::Unit* player, int stat, int change, int layer) -> int {
+	if (*g_game.mode <= d2::LAST_OFFLINE_MODE) change = g_stamina.Reduce(change);
+	if (change == 0) return 0;
+	return reinterpret_cast<int(__stdcall*)(d2::Unit*, int, int, int)>(g_base + d2::STAMINA_CALL_TARGET)(player, stat, change, layer);
+}
+
+auto __stdcall OnInventoryTable(void* pool, const char* name, void* fields, int* count, int size) -> d2::InventoryRow* {
+	auto* rows = reinterpret_cast<d2::InventoryRow*(__stdcall*)(void*, const char*, void*, int*, int)>(g_base + d2::INVENTORY_TABLE_CALL_TARGET)(pool, name, fields, count, size);
+	g_cubeOn   = size == sizeof(d2::InventoryRow) && target_finder::EnlargeCube(rows, *count);
+	Log(g_cubeOn ? "cube: 10 x 7 squares" : "cube: another mod changed its size, so it stays the same");
+	return rows;
+}
+
+// Draws the last part of the panel of the cube, and the new squares over the panel. The game draws the items later.
+void __stdcall OnCubePanel(d2::PictureRequest* request, int x, int y, int color, int mode, const uint8_t* colors) {
+	const auto draw = reinterpret_cast<void(__stdcall*)(d2::PictureRequest*, int, int, int, int, const uint8_t*)>(g_base + d2::CUBE_PANEL_CALL_TARGET);
+	draw(request, x, y, color, mode, colors);
+	if (!g_cubeOn) return;
+	g_cubePanel.Paint(*reinterpret_cast<const d2::GridLayout*>(g_base + d2::CUBE_LAYOUT), [&](d2::PictureRequest& part, int left, int bottom) { draw(&part, left, bottom, color, mode, colors); });
 }
 
 // Gives the menu the messages that are for it. Returns true when the game must not see the message.
@@ -938,6 +1053,14 @@ void ReadSettings() {
 	g_loot.marks    = loot(L"marks", g_loot.marks, 1) != 0;
 	g_loot.rune     = loot(L"rune", g_loot.rune, 33);
 
+	const int longer = GetPrivateProfileIntW(L"stamina", L"longer", target_finder::StaminaSaver::TIMES[g_stamina.choice], path);
+	for (int i = 0; i < target_finder::STAMINA_CHOICES; ++i)
+		if (target_finder::StaminaSaver::TIMES[i] == longer) g_stamina.choice = i;
+	g_cubeWanted = GetPrivateProfileIntW(L"cube", L"large", 0, CubePath().c_str()) != 0;
+	wchar_t names[1024];
+	GetPrivateProfileStringW(L"cube", L"characters", L"", names, std::size(names), CubePath().c_str());
+	g_cubeNames = names;
+
 	const auto isShown  = [&](const wchar_t* name) { return GetPrivateProfileIntW(L"interface", name, 1, path) != 0; };
 	g_status.numbers    = isShown(L"numbers");
 	g_status.area       = isShown(L"area");
@@ -1004,6 +1127,18 @@ auto IsSupportedGame(const uint8_t* base) -> bool {
 	return true;
 }
 
+auto IsUnchanged(const d2::Check& check) -> bool { return memcmp(reinterpret_cast<const void*>(g_base + check.offset), check.bytes, sizeof(check.bytes)) == 0; }
+
+// Both parts work without each other and without the rest.
+void ChangeStaminaAndCube() {
+	g_canSaveStamina = IsUnchanged(d2::STAMINA_CHECK) && PatchCall(d2::STAMINA_CALL, reinterpret_cast<void (*)()>(OnStamina));
+	g_canEnlargeCube = std::all_of(std::begin(d2::CUBE_CHECKS), std::end(d2::CUBE_CHECKS), IsUnchanged);
+	if (!g_canSaveStamina) Log("stamina: another mod changed the game there");
+	if (!g_canEnlargeCube) Log("cube: another mod changed the game there");
+	if (g_canEnlargeCube && g_cubeWanted)
+		g_canEnlargeCube = PatchCall(d2::CUBE_PANEL_CALL, reinterpret_cast<void (*)()>(OnCubePanel)) && PatchCall(d2::INVENTORY_TABLE_CALL, reinterpret_cast<void (*)()>(OnInventoryTable));
+}
+
 void Start(HMODULE self) {
 	GetModuleFileNameW(self, g_folder, MAX_PATH);
 	if (auto* slash = wcsrchr(g_folder, L'\\')) slash[1] = 0;
@@ -1032,6 +1167,7 @@ void Start(HMODULE self) {
 	g_lootGame    = d2::LoadLootApi(g_base);
 	g_skillGame   = d2::LoadSkillApi(g_base);
 	g_findLabelPlace = g_base + d2::GROUND_LABEL_CALL_TARGET;
+	ChangeStaminaAndCube();
 	for (const auto call : d2::WALL_DRAW_CALLS)
 		if (!PatchCall(call, OnDrawWall)) return Log("off: could not change the game in memory");
 	for (const auto call : d2::FADED_WALL_DRAW_CALLS)

@@ -157,6 +157,20 @@ inline auto Pack(const Canvas& canvas) -> std::vector<uint8_t> {
 	return bytes;
 }
 
+// A file with one packed picture, like the game has it in memory: first the file, then the place for the numbers of the
+// textures, then the picture. It has pointers to itself, so it can be moved but not copied.
+inline auto MakePictureFile(const std::vector<uint8_t>& packed) -> std::vector<uint8_t> {
+	constexpr size_t     TEXTURES = sizeof(d2::PictureFile), PICTURE = TEXTURES + sizeof(d2::PictureTextures);
+	std::vector<uint8_t> bytes(PICTURE + packed.size());
+	auto&                file = *reinterpret_cast<d2::PictureFile*>(bytes.data());
+	file.version              = d2::PICTURE_FILE_VERSION;
+	file.directions = file.frames = 1;
+	file.picture                  = reinterpret_cast<d2::Picture*>(bytes.data() + PICTURE);
+	memcpy(file.picture, packed.data(), packed.size());
+	file.picture->textures = reinterpret_cast<d2::PictureTextures*>(bytes.data() + TEXTURES);
+	return bytes;
+}
+
 struct HeadPlace {
 	int middle, top, width;  // in pixels from the point where the game draws the picture
 };
@@ -368,15 +382,7 @@ private:
 		const auto [found, isNew] = m_files.try_emplace(Hash(packed.data(), packed.size()));
 		auto& bytes               = found->second;
 		if (isNew) {
-			// First the file, then the place for the numbers of the textures, then the picture.
-			constexpr size_t TEXTURES = sizeof(d2::PictureFile), PICTURE = TEXTURES + sizeof(d2::PictureTextures);
-			bytes.resize(PICTURE + packed.size());
-			auto& file      = *reinterpret_cast<d2::PictureFile*>(bytes.data());
-			file.version    = d2::PICTURE_FILE_VERSION;
-			file.directions = file.frames = 1;
-			file.picture    = reinterpret_cast<d2::Picture*>(bytes.data() + PICTURE);
-			memcpy(file.picture, packed.data(), packed.size());
-			file.picture->textures = reinterpret_cast<d2::PictureTextures*>(bytes.data() + TEXTURES);
+			bytes = MakePictureFile(packed);
 			m_bytes += bytes.size();
 		}
 		return reinterpret_cast<d2::PictureFile*>(bytes.data());

@@ -15,8 +15,8 @@ item hints, the menu, the lines of status, the loot filter and the icons work in
 lights on the trees work there too, also with a Glide wrapper (`-3dfx`). The marked points pass their tests with a fake game,
 but have not been checked in a running game yet. The same goes for the icons of waypoints that the parchment map used to hide.
 
-The shortcuts pass their tests with a fake game, but have not been tested in a running game yet. The same goes for the
-correction of the icons and boxes of the menu, which were too dark with a Glide wrapper.
+The shortcuts for skills work in the running game. The longer stamina and the larger cube pass their tests with a fake game,
+but have not been tested in a running game yet.
 
 ## Install
 
@@ -25,7 +25,7 @@ correction of the icons and boxes of the menu, which were too dark with a Glide 
    If that folder already has a `version.dll`, stop: it belongs to another mod.
 3. Start the game as usual. "Target Finder loaded. F12 opens the menu." appears when you enter a game.
 
-To uninstall, delete both files.
+To uninstall, first turn the larger cube off in the menu if you use it (see [Larger cube](#larger-cube)). Then delete both files.
 
 ## Use
 
@@ -97,6 +97,30 @@ you have less than 65% of your life, and a small one otherwise.
 
 The tab Keys of the menu changes these keys and turns the quick use of skills off. If you give the same key another use in the
 options of the game, the shortcut stops and says so.
+
+### Stamina
+
+The stamina lasts three times longer when you run. The last row of the tab Potions changes this: like the game, 2, 3 or 5
+times longer, or without a limit.
+
+### Larger cube
+
+The tab Items has a switch for a Horadric Cube of 10 x 7 squares instead of 3 x 4. It is off at first, because it changes what
+the game saves:
+
+1. Turn the switch on in the game. The plugin first copies all characters to a new folder, `backup-before-large-cube-` and the
+   date, beside the saved characters.
+2. Close Diablo and open it again. The cube is now larger for all characters.
+
+The cube still needs exactly the ingredients of a recipe to work, so take out the gems and runes that you only keep there.
+
+Items in the new places could be lost if the game loads the character with the small cube. So the plugin remembers who has
+items there, and the switch does not go off before those places are empty. Without the plugin nothing protects them: turn the
+switch off before you delete `version.dll`. The state of the cube is in `target-finder-cube.ini`; keep that file. Do not use the larger cube in games with other players.
+
+The game keeps each character in a file of at most 8192 bytes, and stops saving, without a message, when the items need more.
+With the larger cube on, a red message says so when the file is about 90% full. To go back to a copy, close the game and copy the files of its
+folder over the ones beside it.
 
 ### Potions
 
@@ -214,6 +238,10 @@ For the shortcuts, the 17 jumps to the function that selects a skill go through 
 remembers the skill of the right button, lets the game put the skill of the key there, and presses the right button for the
 game. When the key goes up and the character is done, the plugin gives the button its own skill back, with the same command
 that the game sends when you choose a skill.
+
+For the stamina, the call that takes stamina at each step of a run goes through the plugin, which passes on only a part. For
+the cube, the plugin changes the size in the table of `inventory.txt` right after the game loads it, in memory only, and draws
+its own picture of the squares over the panel. If another mod already changed one of these places, that part stays off.
 
 D2GL draws dark boxes and texts after all lines. So the box behind the menu has holes where lines paint an icon or a frame.
 

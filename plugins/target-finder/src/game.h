@@ -131,7 +131,8 @@ struct Unit {  // a character, monster, object or item
 	uint32_t   unknown8;
 	uint32_t   id;
 	uint32_t   mode;
-	uint32_t   unknown14[19];
+	const char* name;  // of a player, at the start of more data
+	uint32_t   unknown18[18];
 	Inventory* inventory;
 	uint32_t   unknown64[17];
 	SkillList* skills;
@@ -397,6 +398,13 @@ struct GridLayout {
 	uint8_t  squareWidth, squareHeight;
 };
 
+struct InventoryRow {  // of inventory.txt
+	int32_t    left, right, top, bottom;  // of the panel
+	GridLayout grid;
+	uint8_t    unknown28[0xC8];  // the places for worn items
+};
+
+static_assert(offsetof(InventoryRow, grid) == 0x10 && sizeof(InventoryRow) == 0xF0);
 static_assert(offsetof(GridLayout, left) == 4 && offsetof(GridLayout, squareWidth) == 0x14);
 
 // What the lines of status use, besides ItemApi.
@@ -459,6 +467,21 @@ struct HintApi {
 struct Check {
 	uint32_t offset;
 	uint8_t  bytes[12];
+};
+
+// These are only for the stamina and the cube. If another mod changed one of them, only that part stays off.
+constexpr uint32_t STAMINA_CALL = 0x17F304, STAMINA_CALL_TARGET = 0x2272B0;              // changes a value of a unit, for one step of a run
+constexpr uint32_t INVENTORY_TABLE_CALL = 0x25C0F7, INVENTORY_TABLE_CALL_TARGET = 0x2122F0;  // loads inventory.txt
+constexpr uint32_t CUBE_PANEL_CALL = 0x08EF8D, CUBE_PANEL_CALL_TARGET = 0x0F6480;        // draws the last part of the panel of the cube
+constexpr uint32_t CUBE_LAYOUT = 0x3BCB70, SAVE_FOLDER_FUNCTION = 0x007050;
+constexpr int      CUBE_ROW = 9, CUBE_GRID = 5;  // of inventory.txt, and of the grids of a character
+constexpr uint32_t ITEM_SIMPLE = 0x200000;       // a flag
+
+constexpr Check STAMINA_CHECK = { STAMINA_CALL, { 0xE8, 0xA7, 0x7F, 0x0A, 0x00, 0x6A, 0x00, 0x6A, 0x0A, 0x57, 0xE8, 0x6D } };
+constexpr Check CUBE_CHECKS[] = {
+	{ INVENTORY_TABLE_CALL, { 0xE8, 0xF4, 0x61, 0xFB, 0xFF, 0x83, 0x3D, 0xF0, 0xD4, 0x96, 0x00, 0x20 } },
+	{ CUBE_PANEL_CALL, { 0xE8, 0xEE, 0x74, 0x06, 0x00, 0x39, 0x3D, 0x10, 0xCC, 0x7B, 0x00, 0x8A } },
+	{ SAVE_FOLDER_FUNCTION, { 0x55, 0x8B, 0xEC, 0x81, 0xEC, 0x10, 0x02, 0x00, 0x00, 0xA1, 0xE0, 0x9D } },
 };
 
 constexpr Check CHECKS[] = {
