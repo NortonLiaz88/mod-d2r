@@ -248,6 +248,43 @@ struct ItemApi {
 	int(__stdcall* getAlignment)(Unit*);  // of a monster
 };
 
+#pragma pack(push, 1)
+struct TileBlock {  // a part of the picture of a tile
+	uint8_t  unknown0[8];
+	uint16_t format;
+	uint16_t size;  // of the data, in bytes
+	uint8_t  unknownC[4];
+	uint8_t* data;
+};
+
+struct Tile {
+	uint8_t     unknown0[0x14];
+	int32_t     orientation;  // what kind of tile it is
+	uint8_t     unknown18[0x34];
+	int32_t     dataSize;  // of the blocks and their data together
+	int32_t     blockCount;
+	TileBlock*  blocks;  // null until the game needs the tile
+	const char* path;    // of the DT1 file
+	void*       cacheEntry;
+};
+#pragma pack(pop)
+
+static_assert(sizeof(TileBlock) == 0x14 && offsetof(TileBlock, format) == 8 && offsetof(TileBlock, data) == 0x10);
+static_assert(offsetof(Tile, orientation) == 0x14 && offsetof(Tile, dataSize) == 0x4C && offsetof(Tile, blocks) == 0x54 && sizeof(Tile) == 0x60);
+
+constexpr int32_t  TILE_FLOOR = 0, TILE_TREE = 14, TILE_ROOF = 15;  // Tile::orientation
+constexpr uint16_t TILE_BLOCK_DIAMOND = 1;                          // TileBlock::format of a floor
+constexpr size_t   MAX_TILE_PATH      = 260;
+constexpr size_t   LEVEL_INSIDE_FIELD = 8;  // the IsInside column of a loaded levels.txt row, one byte
+
+// What the Christmas theme uses, besides DrawApi.
+struct TileApi {
+	void(__stdcall* finishTile)(Tile*);  // makes the addresses of the blocks after the data is read
+	int(__fastcall* openFile)(int, const char* path, void** file, int quiet);
+	void(__fastcall* readFile)(int, void* file, void* data, int size);
+	void(__fastcall* closeFile)(int, void* file);
+};
+
 struct QuestLog {
 	const uint8_t* flags;
 };
@@ -330,6 +367,11 @@ constexpr Check CHECKS[] = {
 	{ 0x22B400, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x08, 0x85, 0xC0, 0x75, 0x1F, 0x68, 0x7D } },
 	{ 0x04DCD0, { 0xA0, 0x0C, 0x06, 0x7A, 0x00, 0xC3, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC } },
 	{ 0x057037, { 0xE8, 0x34, 0xC4, 0xFF, 0xFF, 0x39, 0x1D, 0xD0, 0x27, 0x7A, 0x00, 0x74 } },
+	{ 0x1FDF37, { 0xE8, 0x84, 0xC5, 0x00, 0x00, 0xB8, 0x01, 0x00, 0x00, 0x00, 0x5E, 0x5D } },
+	{ 0x20A4C0, { 0x55, 0x8B, 0xEC, 0x8B, 0x4D, 0x08, 0x85, 0xC9, 0x75, 0x1F, 0x68, 0xC9 } },
+	{ 0x116E46, { 0x55, 0x8B, 0xEC, 0x56, 0x8B, 0xF2, 0x8B, 0x55, 0x08, 0x8B, 0xCE, 0xE8 } },
+	{ 0x116F85, { 0x55, 0x8B, 0xEC, 0x81, 0xEC, 0x0C, 0x01, 0x00, 0x00, 0xA1, 0xE0, 0x9D } },
+	{ 0x116E84, { 0x8B, 0xCA, 0x85, 0xC9, 0x75, 0x1C, 0x6A, 0x49, 0xE8, 0xFF, 0x11, 0xEF } },
 	{ 0x098B3B, { 0xE8, 0x00, 0x97, 0x02, 0x00, 0x85, 0xC0, 0x0F, 0x85, 0xAC, 0x00, 0x00 } },
 	{ 0x0878AE, { 0xE8, 0x8D, 0xA9, 0x03, 0x00, 0x85, 0xC0, 0x0F, 0x85, 0xBB, 0x00, 0x00 } },
 };
@@ -341,6 +383,7 @@ constexpr uint32_t DRAW_CALL            = 0x056FAA;  // a call made in each fram
 constexpr uint32_t DRAW_CALL_TARGET     = 0x055510;
 constexpr uint32_t PANEL_DRAW_CALL        = 0x057037;  // a call made in each frame after the inventory
 constexpr uint32_t PANEL_DRAW_CALL_TARGET = 0x053470;
+constexpr uint32_t TILE_LOADED_CALL       = 0x1FDF37;  // the call of finishTile, after the game reads a tile
 // Two calls of isBusy, made just before the game uses an item. When it returns 1, the game does nothing.
 constexpr uint32_t USE_FROM_BELT_CALL     = 0x098B3B;  // here ebx is not 0 when the item is for the mercenary
 constexpr uint32_t USE_FROM_BACKPACK_CALL = 0x0878AE;
@@ -431,6 +474,16 @@ inline auto LoadHintApi(uintptr_t base) -> HintApi {
 	at(api.getName, 0x08C060);
 	at(api.box, 0x0F6300);
 	at(api.difficulty, 0x3A060C);
+	return api;
+}
+
+inline auto LoadTileApi(uintptr_t base) -> TileApi {
+	const auto at = [base]<typename T>(T& target, uint32_t offset) { target = reinterpret_cast<T>(base + offset); };
+	TileApi    api {};
+	at(api.finishTile, 0x20A4C0);
+	at(api.openFile, 0x116E46);
+	at(api.readFile, 0x116F85);
+	at(api.closeFile, 0x116E84);
 	return api;
 }
 

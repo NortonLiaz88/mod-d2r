@@ -3,6 +3,7 @@
 // and one call, so that it draws once in each frame.
 #include "arrow.h"
 #include "backpack.h"
+#include "christmas.h"
 #include "game.h"
 #include "hints.h"
 #include "potions.h"
@@ -52,6 +53,8 @@ DWORD                              g_routeStart   = 0;
 d2::ItemApi                      g_itemGame;
 target_finder::PotionOrganizer     g_potions;
 target_finder::BackpackSorter      g_sorter;
+d2::TileApi                        g_tileGame;
+target_finder::ChristmasTheme      g_christmas;
 d2::HintApi                        g_hintGame;
 std::vector<target_finder::Hint>   g_hints;
 bool                               g_hintsOn   = false;
@@ -281,8 +284,18 @@ __attribute__((naked)) void OnUseFromBelt() {
 	asm("movl %%ebx, %%edx\n\tjmp %P0" : : "i"(OnUseItem));
 }
 
+// Game.exe calls this when it has just read the pixels of a tile.
+void __stdcall OnTileLoaded(d2::Tile* tile) {
+	g_tileGame.finishTile(tile);
+	g_christmas.OnTileLoaded(g_tileGame, tile);
+}
+
 // Game.exe calls this in each frame, after the automap and before the panels.
 void OnDraw() {
+	if (g_christmas.enabled && g_lastLevel != 0) {
+		const auto* row = g_game.getLevelRow(g_lastLevel);
+		target_finder::ChristmasTheme::Draw(g_draw, row && row[d2::LEVEL_INSIDE_FIELD] == 0, GetTickCount());
+	}
 	if (g_potions.settings.enabled && g_lastLevel != 0 && *g_game.mode <= d2::LAST_OFFLINE_MODE) DrawPotions();
 	if (g_following) {
 		auto*       player = g_game.getPlayer();
@@ -305,6 +318,13 @@ void OnDrawPanels() {
 		target_finder::DrawHints(g_draw, g_hintGame, g_hints, leftIsFree);
 	}
 	reinterpret_cast<void (*)()>(g_base + d2::PANEL_DRAW_CALL_TARGET)();
+}
+
+void ToggleChristmas() {
+	g_christmas.enabled = !g_christmas.enabled;
+	// The game keeps the tiles that it has loaded.
+	g_game.print(g_christmas.enabled ? L"Christmas theme on. Snow covers the areas that you enter from now on."
+									 : L"Christmas theme off. The ground changes back when you restart the game.", COLOR_GREEN);
 }
 
 void ToggleHints() {
@@ -353,6 +373,7 @@ void OnMainLoop() {
 		g_greeted = true;
 		Log("in game (mode %u)", *g_game.mode);
 		g_game.print(L"Target Finder loaded.", COLOR_GREEN);
+		if (g_christmas.enabled) g_game.print(L"Merry Christmas!", COLOR_RED);
 	}
 	DWORD process = 0;
 	GetWindowThreadProcessId(GetForegroundWindow(), &process);
@@ -393,7 +414,10 @@ void OnMainLoop() {
 	}
 	if (sort) SortBackpack(player);
 	OrganizePotions(player, *level);
-	if (IsPressed(g_hintKey, active)) ToggleHints();
+	if (IsPressed(g_hintKey, active)) {
+		if (IsHeld(VK_CONTROL)) ToggleChristmas();
+		else ToggleHints();
+	}
 	UpdateHints(player, *level);
 	if (reveal || entered) {
 		g_waiting = true;
@@ -429,6 +453,8 @@ void ReadSettings() {
 	g_hintKey.code   = ReadKey(path, L"hints", VK_F10);
 	g_marks          = GetPrivateProfileIntW(L"target", L"mark", 1, path) != 0;
 	g_auto           = GetPrivateProfileIntW(L"reveal", L"automatic", 0, path) != 0;
+
+	g_christmas.enabled = GetPrivateProfileIntW(L"christmas", L"enabled", 1, path) != 0;
 
 	auto&      potions = g_potions.settings;
 	const auto read    = [&](const wchar_t* name, int fallback) { return static_cast<int>(GetPrivateProfileIntW(L"potions", name, fallback, path)); };
@@ -504,8 +530,9 @@ void Start(HMODULE self) {
 	g_peekMessage = *reinterpret_cast<decltype(&PeekMessageA)*>(g_base + d2::PEEK_MESSAGE_IMPORT);
 	g_itemGame    = d2::LoadItemApi(g_base);
 	g_hintGame    = d2::LoadHintApi(g_base);
+	g_tileGame    = d2::LoadTileApi(g_base);
 	if (!PatchCall(d2::USE_FROM_BELT_CALL, OnUseFromBelt) || !PatchCall(d2::USE_FROM_BACKPACK_CALL, reinterpret_cast<void (*)()>(OnUseFromBackpack))
-		|| !PatchCall(d2::PANEL_DRAW_CALL, OnDrawPanels) || !PatchCall(d2::DRAW_CALL, OnDraw) || !Patch(d2::PEEK_MESSAGE_IMPORT, &OnPeekMessage)) {
+		|| !PatchCall(d2::TILE_LOADED_CALL, reinterpret_cast<void (*)()>(OnTileLoaded)) || !PatchCall(d2::PANEL_DRAW_CALL, OnDrawPanels) || !PatchCall(d2::DRAW_CALL, OnDraw) || !Patch(d2::PEEK_MESSAGE_IMPORT, &OnPeekMessage)) {
 		Log("off: could not change the game in memory");
 		return;
 	}

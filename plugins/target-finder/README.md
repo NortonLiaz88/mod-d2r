@@ -6,10 +6,11 @@ It reveals the whole automap of the area where you are, with its exits, waypoint
 It also lets you pick a target in that area, or an important area of the act, and follow an arrow to it.
 It organizes your potions: it fills the belt, picks up the ones you need, and does not let you waste them.
 It also picks up gold, organizes the backpack, and says which items to wear, put in the cube, keep or sell.
+A Christmas theme covers the outdoor areas with snow.
 
-Revealing the map, the arrow, the routes to other areas, the way on foot, the potions, the gold and the backpack
-work in the running game. The marked points, the item hints and the replacement of weak potions pass their
-tests with a fake game, but have not been tested in a running game yet.
+Revealing the map, the arrow, the routes to other areas, the way on foot, the potions, the gold, the backpack and the
+item hints work in the running game. The marked points and the Christmas theme pass their tests with a fake game, but have
+not been tested in a running game yet.
 
 ## Install
 
@@ -30,6 +31,7 @@ To uninstall, delete both files.
 | Middle mouse button | Mark the point under the mouse on the open automap |
 | Shift + F9 | Hide the arrow |
 | F10 | Show or hide the item hints |
+| Ctrl + F10 | Turn the Christmas theme on or off |
 | Shift + F11 | Organize the backpack |
 | Ctrl + F11 | Turn the potion and gold organizer on or off |
 
@@ -94,6 +96,14 @@ hints: it does not move or sell any item.
 The plugin compares items by their defense or damage and by a sum of their attributes, so it does not know your build.
 It compares a weapon only with one of the same kind. Potions, scrolls, keys and quest items have no frame.
 
+### Christmas theme
+
+Snow falls in the outdoor areas and covers their ground, roofs and trees. A string of lights hangs at the top of the screen,
+and snow lies on the bar at the bottom. Water, walls, caves and dungeons stay as they are.
+
+`enabled=0` in the section `[christmas]` of `target-finder.ini` turns the theme off. Ctrl + F10 turns it on or off during the
+game, but the game keeps the ground that it has already loaded until you restart it.
+
 ### Settings
 
 `target-finder.ini` changes the keys, the columns and the number of potions, turns off the marks, or reveals each area when you enter it.
@@ -106,6 +116,9 @@ If something goes wrong, `target-finder.log`, in the same folder, says what happ
 Windows, and changes no file of the game. In memory, it replaces the pointer to `PeekMessageA`, to run once in
 each turn of the main loop, two calls in the function that draws a frame, to draw the arrow under the game's panels and the
 item hints over them, and two calls made just before the game uses an item, to keep the potions that you do not need.
+
+The snow on the ground needs no files either. When the game loads the pixels of a tile, one more changed call gives them the
+nearest light colors of the palette of that act.
 
 To move or pick up an item, it sends the same command as your click, so the game applies its own rules.
 
