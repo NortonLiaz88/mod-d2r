@@ -114,7 +114,7 @@ static void TestPainting() {
 
 static void TestMonsters() {
 	for (int i = 0; i < 768; ++i) g_palette[i] = static_cast<uint8_t>(i / 3);
-	const TileApi     game { nullptr, OpenFile, ReadFileData, CloseFile, nullptr };
+	const TileApi     game { nullptr, OpenFile, ReadFileData, CloseFile, nullptr, nullptr };
 	ChristmasMonsters monsters;
 	auto              picture = PackRows(HEAD, -5, -40);
 	int               loads   = 0;

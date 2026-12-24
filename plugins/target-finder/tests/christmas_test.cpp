@@ -85,7 +85,7 @@ static void TestTiles() {
 	for (int i = 0; i < 256; ++i) g_palette[i * 3] = g_palette[i * 3 + 1] = g_palette[i * 3 + 2] = static_cast<uint8_t>(i);
 	const auto set = [](int color, uint8_t red, uint8_t green, uint8_t blue) { g_palette[color * 3] = blue, g_palette[color * 3 + 1] = green, g_palette[color * 3 + 2] = red; };
 	set(DARK, 14, 20, 8), set(GREEN, 40, 60, 20), set(BLUE, 10, 30, 90);
-	const TileApi game { nullptr, OpenFile, ReadFileData, CloseFile, nullptr };
+	const TileApi game { nullptr, OpenFile, ReadFileData, CloseFile, nullptr, nullptr };
 
 	// One diamond of grass, and one block with rows: skip 3 and draw 2, end, skip 0 and draw 1, end.
 	struct Data {
@@ -95,8 +95,8 @@ static void TestTiles() {
 	} data {};
 	const auto fill = [&] {
 		data           = {};
-		data.blocks[0] = { 64, 0, {}, TILE_BLOCK_DIAMOND, 256, {}, data.diamond };
-		data.blocks[1] = { 64, 0, {}, 0x2005, 13, {}, data.rows };
+		data.blocks[0] = { 64, 0, 0, {}, TILE_BLOCK_DIAMOND, 256, {}, data.diamond };
+		data.blocks[1] = { 64, 0, 0, {}, 0x2005, 13, {}, data.rows };
 		for (int i = 0; i < 256; ++i) data.diamond[i] = Scatter(i + 1) % 2 ? GREEN : DARK;
 		data.diamond[100] = BLUE, data.diamond[101] = 0;
 		constexpr uint8_t ROWS[] = { 3, 2, GREEN, DARK, 0, 0, 0, 1, GREEN, 0, 0, 0, 0 };
@@ -152,6 +152,9 @@ static void TestTiles() {
 		file.tileCount = 1, file.tiles = &tile, set.file = &file;
 		TileApi loaded = game;
 		loaded.tileSets = &first;
+		static int released = 0;
+		static void(__fastcall * release)(Tile*) = [](Tile* released_tile) __fastcall { ++released, released_tile->blocks[0].texture = 0; };
+		loaded.releaseTextures = &release;
 		fill();
 		tile.orientation = TILE_TREE, tile.dataSize = sizeof(data), tile.blockCount = 2, tile.path = GROUND, tile.blocks = data.blocks;
 		const Data     bare = data;
@@ -196,7 +199,7 @@ static void TestSpeed() {
 	for (int i = 0; i < 768; ++i) palette[i] = static_cast<uint8_t>(i / 3);
 	const auto colors = MakeSnowColors(palette);
 	for (int i = 0; i < 25; ++i) {
-		data.blocks[i] = { static_cast<int16_t>((i % 5 - i / 5) * 16 + 64), static_cast<int16_t>((i % 5 + i / 5) * 8), {}, TILE_BLOCK_DIAMOND, 256, {}, data.pixels[i] };
+		data.blocks[i] = { static_cast<int16_t>((i % 5 - i / 5) * 16 + 64), static_cast<int16_t>((i % 5 + i / 5) * 8), 0, {}, TILE_BLOCK_DIAMOND, 256, {}, data.pixels[i] };
 		for (int k = 0; k < 256; ++k) data.pixels[i][k] = static_cast<uint8_t>(Scatter(i * 256 + k) % 60);
 	}
 	Tile tile {};

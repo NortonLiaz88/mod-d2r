@@ -9,7 +9,7 @@ It also picks up gold, organizes the backpack, and says which items to wear, put
 A Christmas theme brings snow, lights and Santa hats.
 
 Revealing the map, the arrow, the routes to other areas, the way on foot, the potions, the gold, the backpack and the
-item hints work in the running game. The marked points and the pictures of monsters with Santa hats pass their tests with a fake game, but have
+item hints work in the running game. The marked points, the pictures of monsters with Santa hats and the lights on the trees pass their tests with a fake game, but have
 not been tested in a running game yet. The same goes for the icons of waypoints that the parchment map used to hide.
 
 ## Install
@@ -101,12 +101,15 @@ It compares a weapon only with one of the same kind. Potions, scrolls, keys and 
 Snow falls in the outdoor areas and lies on the ends of leaves and on roofs. A string of lights hangs at the top of the screen,
 and snow lies on the bar at the bottom. The ground stays as it is.
 
+One in five of the large trees has strings of small lights. Most of the lights stay on, and a few at a time take turns to rest.
+`lights=20` in the section `[christmas]` of `target-finder.ini` says how many of 100 trees have them, and 0 turns them off.
+
 Half of the monsters and townspeople that look human wear a Santa hat, and some of them carry a weapon in the colors of a
 candy cane. `hats=50` in the section `[christmas]` of `target-finder.ini` says how many of 100 wear one. Animals, demons and
 the dead have no hats.
 
 Ctrl + F10 turns the whole theme on or off at any moment, and the plugin saves your choice as `enabled=1` or `enabled=0` in
-the same section. The game says this when you enter it. With a 3D renderer, the trees may change only in the next area.
+the same section. The game says this when you enter it.
 
 ### Settings
 
@@ -127,6 +130,9 @@ of the ground.
 
 The snow on the trees needs no files either. When the game loads the pixels of a tile, one more changed call covers the parts
 that stand out with the nearest light colors of the palette of that act.
+
+For the lights, the plugin makes tiles that have only the bulbs, on the branches of that tree. Four changed calls draw one of
+them right after the tree, in the same place and with full light. So what stands in front of the tree hides its lights too.
 
 The game draws a monster in parts, such as the head, the body and the weapon. Three more changed calls give it another picture
 for the head: the plugin finds the head in the picture of the game, paints a hat on a copy, and packs it like a frame of a DC6

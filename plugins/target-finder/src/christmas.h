@@ -267,7 +267,8 @@ public:
 	void Toggle(const d2::TileApi& game) {
 		enabled = !enabled;
 		ForEachLoadedTree(game, [&](d2::Tile& tile, Tree& tree) {
-			if (HashOf(tile) != tree.now) return;  // not what the plugin left there
+			if (*game.releaseTextures) (*game.releaseTextures)(&tile);  // a 3D renderer makes them again from the new pixels
+			if (HashOf(tile) != tree.now) return;                       // not what the plugin left there
 			memcpy(tile.blocks, tree.original.data(), tree.original.size());
 			if (const auto* colors = enabled ? ColorsFor(game, tile) : nullptr) CoverTile(tile, *colors);
 			tree.now = HashOf(tile);

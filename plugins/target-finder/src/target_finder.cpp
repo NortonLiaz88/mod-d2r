@@ -11,6 +11,7 @@
 #include "reveal.h"
 #include "routes.h"
 #include "targets.h"
+#include "tree_lights.h"
 
 #include <cstdarg>
 #include <cstdio>
@@ -57,6 +58,7 @@ target_finder::BackpackSorter      g_sorter;
 d2::TileApi                        g_tileGame;
 target_finder::ChristmasTheme      g_christmas;
 target_finder::ChristmasMonsters   g_monsters;
+target_finder::TreeLights          g_treeLights;
 bool                               g_hatDrawn = false;
 d2::HintApi                        g_hintGame;
 std::vector<target_finder::Hint>   g_hints;
@@ -291,6 +293,38 @@ __attribute__((naked)) void OnUseFromBelt() {
 void __stdcall OnTileLoaded(d2::Tile* tile) {
 	g_tileGame.finishTile(tile);
 	g_christmas.OnTileLoaded(g_tileGame, tile);
+	g_treeLights.OnTileLoaded(tile);
+}
+
+// Draws a wall or tree, and then its lights in the same place. `draw` takes the tile and the light at each column.
+template <typename Draw>
+auto DrawLitTree(const d2::TilePlace* place, d2::Tile* tile, const uint32_t* light, Draw draw) -> int {
+	const int drawn = draw(tile, light);
+	if (!drawn || !g_christmas.enabled) return drawn;
+	static bool logged = false;
+	static constexpr uint32_t FULL_LIGHT[] = { 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF };
+	if (auto* lights = g_treeLights.LightsFor(tile, *place, GetTickCount())) {
+		if (!logged) Log("first tree with lights: %d blocks at %d, %d", lights->blockCount, place->x, place->y);
+		logged = true;
+		draw(lights, FULL_LIGHT);
+	}
+	return drawn;
+}
+
+// Game.exe calls these to draw a wall or tree. The register esi holds its place.
+auto __stdcall DrawWall(const d2::TilePlace* place, d2::Tile* tile, int x, int y, const uint32_t* light, int screenMode) -> int {
+	const auto draw = reinterpret_cast<int(__stdcall*)(d2::Tile*, int, int, const uint32_t*, int)>(g_base + d2::WALL_DRAW_CALL_TARGET);
+	return DrawLitTree(place, tile, light, [&](d2::Tile* used, const uint32_t* usedLight) { return draw(used, x, y, usedLight, screenMode); });
+}
+auto __stdcall DrawFadedWall(const d2::TilePlace* place, d2::Tile* tile, int x, int y, const uint32_t* light, int screenMode, int alpha) -> int {
+	const auto draw = reinterpret_cast<int(__stdcall*)(d2::Tile*, int, int, const uint32_t*, int, int)>(g_base + d2::FADED_WALL_DRAW_CALL_TARGET);
+	return DrawLitTree(place, tile, light, [&](d2::Tile* used, const uint32_t* usedLight) { return draw(used, x, y, usedLight, screenMode, alpha); });
+}
+__attribute__((naked)) void OnDrawWall() {
+	asm("popl %%eax\n\tpushl %%esi\n\tpushl %%eax\n\tjmp %P0" : : "i"(DrawWall));
+}
+__attribute__((naked)) void OnDrawFadedWall() {
+	asm("popl %%eax\n\tpushl %%esi\n\tpushl %%eax\n\tjmp %P0" : : "i"(DrawFadedWall));
 }
 
 // Dresses one part of a unit for Christmas while `draw` runs. It may change the colors.
@@ -507,6 +541,8 @@ void ReadSettings() {
 	g_christmas.enabled = GetPrivateProfileIntW(L"christmas", L"enabled", 1, path) != 0;
 	g_monsters.part     = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"christmas", L"hats", 50, path)), 0, 100);
 
+	g_treeLights.part   = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"christmas", L"lights", 20, path)), 0, 100);
+
 	auto&      potions = g_potions.settings;
 	const auto read    = [&](const wchar_t* name, int fallback) { return static_cast<int>(GetPrivateProfileIntW(L"potions", name, fallback, path)); };
 	potions.enabled                             = read(L"enabled", potions.enabled) != 0;
@@ -582,6 +618,10 @@ void Start(HMODULE self) {
 	g_itemGame    = d2::LoadItemApi(g_base);
 	g_hintGame    = d2::LoadHintApi(g_base);
 	g_tileGame    = d2::LoadTileApi(g_base);
+	for (const auto call : d2::WALL_DRAW_CALLS)
+		if (!PatchCall(call, OnDrawWall)) return Log("off: could not change the game in memory");
+	for (const auto call : d2::FADED_WALL_DRAW_CALLS)
+		if (!PatchCall(call, OnDrawFadedWall)) return Log("off: could not change the game in memory");
 	if (!PatchCall(d2::USE_FROM_BELT_CALL, OnUseFromBelt) || !PatchCall(d2::USE_FROM_BACKPACK_CALL, reinterpret_cast<void (*)()>(OnUseFromBackpack))
 		|| !PatchCall(d2::TILE_LOADED_CALL, reinterpret_cast<void (*)()>(OnTileLoaded)) || !PatchCall(d2::TILE_ICON_CALL, reinterpret_cast<void (*)()>(OnTileIcon))
 		|| !PatchCall(d2::PART_DRAW_CALL, OnDrawPart) || !PatchCall(d2::WORLD_PART_DRAW_CALLS[0], OnDrawWorldPart) || !PatchCall(d2::WORLD_PART_DRAW_CALLS[1], OnDrawWorldPart)
