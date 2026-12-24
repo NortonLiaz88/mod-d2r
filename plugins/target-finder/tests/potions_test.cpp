@@ -37,6 +37,7 @@ static Unit*                    g_cursor  = nullptr;
 static uint32_t                 g_panels[0x26];
 static int                      g_life = 100, g_mana = 100;
 static int                      g_slotCount = BELT_SLOTS;
+static int                      g_gold = 0;
 static bool                     g_answers = true;  // the game does what the plugin asks
 static std::vector<std::string> g_sent;
 
@@ -68,7 +69,7 @@ static auto __stdcall FindBeltSlot(Inventory*, Unit* unit, int* slot) -> int {  
 }
 static auto __stdcall GetMaxLife(Unit*) -> int { return 100 << 8; }
 static auto __stdcall GetMaxMana(Unit*) -> int { return 100 << 8; }
-static auto __stdcall GetStat(Unit*, int stat, int) -> int { return (stat == STAT_LIFE ? g_life : g_mana) << 8; }
+static auto __stdcall GetStat(Unit*, int stat, int) -> int { return stat == STAT_GOLD ? g_gold : (stat == STAT_LIFE ? g_life : g_mana) << 8; }
 static auto __stdcall GetDistance(Unit*, Unit* unit) -> int { return ItemOf(unit).distance; }
 static auto __stdcall IsBlocked(Unit*, Unit* unit, uint32_t) -> int { return ItemOf(unit).blocked; }
 static auto __fastcall IsBusy(Unit*) -> int { return 0; }
@@ -114,6 +115,7 @@ static void Send(uint32_t command, uint32_t id, const std::string& place = "") {
 		int        slot = 0;
 		const bool fits = FindBeltSlot(nullptr, &item->unit, &slot) != 0;
 		if (command == COMMAND_PICK_UP) RemoveFromGround(&item->unit);
+		if (item->code == ItemCode("gld ")) return;
 		if (fits) PutInBelt(&item->unit, slot);
 		else PutInBackpack(&item->unit, static_cast<int>(std::find(std::begin(g_cells), std::end(g_cells), nullptr) - g_cells));
 	}
@@ -147,9 +149,11 @@ static void __stdcall GetBeltRow(uint32_t type, int, BeltRow* row) {
 	row->slotCount = static_cast<uint8_t>(g_slotCount);
 }
 
-static const PotionApi GAME { GetCursorItem, GetFirstItem, GetNextItem, GetPage, GetCode, GetBeltItem, FindBeltSlot, GetMaxLife,
+static auto __stdcall GetGoldLimit(Unit*) -> int { return 1000; }
+
+static const ItemApi GAME { GetCursorItem, GetFirstItem, GetNextItem, GetPage, GetCode, GetBeltItem, FindBeltSlot, GetMaxLife,
 	GetMaxMana, GetStat, GetDistance, IsBlocked, IsBusy, SendId, SendUnit, g_panels,
-	SendIdAndSlot, SendIdAndPlace, GetWornItem, GetBeltType, GetBeltRow };
+	SendIdAndSlot, SendIdAndPlace, GetWornItem, GetBeltType, GetBeltRow, GetGoldLimit };
 
 static void Reset() {
 	for (auto* item : g_items) delete item;
@@ -318,15 +322,26 @@ static void TestColumns() {
 	Run(organizer, TOWN);
 	CHECK(g_sent.empty());
 
+	// The player opens a panel, and the game did not give the potion. The clicks come back.
+	Reset();
+	organizer = {};
+	g_answers = false;
+	Belt("hp1 ", 3);
+	Run(organizer, TOWN, 40);
+	CHECK(organizer.IsHolding(g_now));
+	g_panels[PANEL_INVENTORY] = 1;
+	Run(organizer, TOWN, 2000);
+	CHECK(!organizer.IsHolding(g_now));
+
 	// The game does not answer while the potion is on the cursor.
 	Reset();
 	organizer = {};
 	Belt("hp1 ", 3);
 	organizer.Update(GAME, &g_player, &g_room, TOWN, false, g_now += 40);
-	CHECK(g_cursor);
+	CHECK(g_cursor && organizer.IsHolding(g_now));
 	g_answers = false;
 	Run(organizer, TOWN, 30000);
-	CHECK(g_sent.size() == 6);  // it gives up, and the player can place it
+	CHECK(!organizer.IsHolding(g_now) && g_sent.size() == 6);  // it gives up, and the player can place it
 }
 
 static void TestNoPlace() {
@@ -341,6 +356,25 @@ static void TestNoPlace() {
 	g_cells[7] = nullptr;
 	Run(organizer);
 	CHECK(g_sent.size() == 1);
+}
+
+static void TestGold() {
+	Reset();
+	PotionOrganizer organizer;
+	Ground("gld "), Ground("gld ", 9), Ground("hp1 "), Ground("gld ", 4);
+	Run(organizer, TOWN);
+	CHECK(g_sent.empty());
+	Run(organizer);
+	CHECK((g_sent == Sent { "22:3", "22:4", "22:1" }));  // the potion first
+	g_sent.clear();
+	Ground("gld ");
+	g_gold = 1000;  // the character cannot carry more
+	Run(organizer);
+	CHECK(g_sent.empty());
+	g_gold                  = 0;
+	organizer.settings.gold = false;
+	Run(organizer);
+	CHECK(g_sent.empty());
 }
 
 static void TestNoAnswer() {
@@ -396,6 +430,7 @@ int main() {
 	TestPickUp();
 	TestColumns();
 	TestNoPlace();
+	TestGold();
 	TestNoAnswer();
 	TestWaits();
 	TestWasted();

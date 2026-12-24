@@ -156,7 +156,7 @@ constexpr uint32_t ITEM_STORED = 0, ITEM_ON_GROUND = 3;  // modes of an item
 constexpr uint8_t  PAGE_BACKPACK    = 0;
 constexpr int      BACKPACK_GRID    = 2;  // in Inventory::grids
 constexpr int      BELT_SLOTS = 16, BELT_COLUMNS = 4;
-constexpr int      STAT_LIFE = 6, STAT_MANA = 8;
+constexpr int      STAT_LIFE = 6, STAT_MANA = 8, STAT_GOLD = 14;
 constexpr uint32_t COMMAND_PICK_UP     = 0x16;  // unit type, unit id, 0 for the belt or backpack
 constexpr uint32_t COMMAND_MOVE_TO_BELT = 0x63;  // unit id
 constexpr uint32_t COMMAND_HOLD_FROM_BELT     = 0x24;  // unit id; the item goes to the cursor
@@ -168,7 +168,8 @@ constexpr uint32_t NO_BELT        = 2;  // the row of belts.txt for a character 
 constexpr uint32_t BLOCKS_PICKING_UP = 0x804;  // the flags of Collision that the game tests before it picks up an item
 constexpr int      PICK_UP_DISTANCE  = 4;      // in subtiles; from farther away, the game makes the character walk
 // Panels that are open when their value is not 0: inventory, conversation, menu, shop, waypoint, trade, stash and cube.
-constexpr int PANELS[] = { 0x01, 0x08, 0x09, 0x0C, 0x14, 0x17, 0x19, 0x1A };
+constexpr int PANEL_INVENTORY = 0x01;
+constexpr int PANELS[] = { PANEL_INVENTORY, 0x08, 0x09, 0x0C, 0x14, 0x17, 0x19, 0x1A };
 
 // Everything the plugin reads or calls in the game. Tests replace it with a small fake game.
 struct Api {
@@ -213,8 +214,8 @@ struct BeltRow {  // a row of belts.txt
 
 static_assert(sizeof(BeltRow) == 0x108);
 
-// What the potion organizer uses.
-struct PotionApi {
+// What the plugin uses to read and move items.
+struct ItemApi {
 	Unit*(__stdcall* getCursorItem)(Inventory*);
 	Unit*(__stdcall* getFirstItem)(Inventory*);
 	Unit*(__stdcall* getNextItem)(Unit*);
@@ -236,6 +237,7 @@ struct PotionApi {
 	Unit*(__stdcall* getWornItem)(Inventory*, int place);
 	uint32_t(__stdcall* getBeltType)(Unit*);  // the row of belts.txt for a belt
 	void(__stdcall* getBeltRow)(uint32_t type, int wideScreen, BeltRow* row);
+	int(__stdcall* getGoldLimit)(Unit*);  // the most gold that the character can carry
 };
 
 // The first bytes of each function. If they differ, this is another version of the game.
@@ -287,6 +289,7 @@ constexpr Check CHECKS[] = {
 	{ 0x23BDE0, { 0x55, 0x8B, 0xEC, 0x57, 0x8B, 0x7D, 0x08, 0x85, 0xFF, 0x75, 0x07, 0x33 } },
 	{ 0x221ED0, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x08, 0x85, 0xC0, 0x74, 0x05, 0x83, 0x38 } },
 	{ 0x260CB0, { 0x55, 0x8B, 0xEC, 0x8B, 0x4D, 0x08, 0x8B, 0x15, 0xF8, 0xD4, 0x96, 0x00 } },
+	{ 0x222E70, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x08, 0x6A, 0x00, 0x6A, 0x0C, 0x50, 0xE8 } },
 	{ 0x098B3B, { 0xE8, 0x00, 0x97, 0x02, 0x00, 0x85, 0xC0, 0x0F, 0x85, 0xAC, 0x00, 0x00 } },
 	{ 0x0878AE, { 0xE8, 0x8D, 0xA9, 0x03, 0x00, 0x85, 0xC0, 0x0F, 0x85, 0xBB, 0x00, 0x00 } },
 };
@@ -343,9 +346,9 @@ inline auto LoadDrawApi(uintptr_t base) -> DrawApi {
 	return api;
 }
 
-inline auto LoadPotionApi(uintptr_t base) -> PotionApi {
+inline auto LoadItemApi(uintptr_t base) -> ItemApi {
 	const auto at = [base]<typename T>(T& target, uint32_t offset) { target = reinterpret_cast<T>(base + offset); };
-	PotionApi  api {};
+	ItemApi  api {};
 	at(api.getCursorItem, 0x23C1E0);
 	at(api.getFirstItem, 0x23B2C0);
 	at(api.getNextItem, 0x23DFA0);
@@ -367,6 +370,7 @@ inline auto LoadPotionApi(uintptr_t base) -> PotionApi {
 	at(api.getWornItem, 0x23BDE0);
 	at(api.getBeltType, 0x221ED0);
 	at(api.getBeltRow, 0x260CB0);
+	at(api.getGoldLimit, 0x222E70);
 	return api;
 }
 

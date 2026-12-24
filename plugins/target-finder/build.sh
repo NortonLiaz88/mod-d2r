@@ -8,7 +8,7 @@ mkdir -p build "$OUTPUT"
 FLAGS=(-std=c++20 -O2 -Wall -Wextra -Wno-cast-function-type -static)
 
 echo "== Fake game tests"
-for test in reveal_test targets_test potions_test; do
+for test in reveal_test targets_test potions_test backpack_test; do
 	i686-w64-mingw32-g++ "${FLAGS[@]}" "tests/$test.cpp" -o "build/$test.exe"
 	if command -v wine >/dev/null; then
 		WINEDEBUG=-all wine "build/$test.exe"

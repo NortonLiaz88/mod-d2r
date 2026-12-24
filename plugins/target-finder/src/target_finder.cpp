@@ -2,6 +2,7 @@
 // It changes one pointer in memory, so that it runs once in each turn of the game's main loop,
 // and one call, so that it draws once in each frame.
 #include "arrow.h"
+#include "backpack.h"
 #include "game.h"
 #include "potions.h"
 #include "reveal.h"
@@ -46,8 +47,9 @@ target_finder::Target              g_destinationName {};
 wchar_t                            g_routeNote[80];
 bool                               g_routeWaiting = false;  // the player entered an area that is not ready
 DWORD                              g_routeStart   = 0;
-d2::PotionApi                      g_potionGame;
+d2::ItemApi                      g_itemGame;
 target_finder::PotionOrganizer     g_potions;
+target_finder::BackpackSorter      g_sorter;
 DWORD                              g_potionMessage = 0;  // when the last message about a potion was printed
 void (*g_nextDrawing)()                          = nullptr;  // the function that the game called at this point
 
@@ -219,23 +221,49 @@ void OrganizePotions(d2::Unit* player, const d2::Level& level) {
 	using Kind = target_finder::PotionAction;
 	if (*g_game.mode > d2::LAST_OFFLINE_MODE) return;
 	const bool mousePressed = IsHeld(VK_LBUTTON) || IsHeld(VK_RBUTTON);
-	const auto action       = g_potions.Update(g_potionGame, player, g_game.getUnitRoom(player), level.number, mousePressed, GetTickCount());
+	if (g_sorter.IsActive() && !g_potions.IsHolding(GetTickCount())) {
+		using Result = target_finder::BackpackSorter::Result;
+		const auto result = g_sorter.Update(g_itemGame, player, mousePressed, GetTickCount());
+		if (result == Result::Busy) return;
+		Log("backpack: %s", result == Result::Done ? "organized" : "stopped");
+		if (result == Result::Done) g_game.print(L"Backpack organized.", COLOR_GREEN);
+		else g_game.print(L"Could not finish organizing the backpack.", COLOR_RED);
+	}
+	const auto action       = g_potions.Update(g_itemGame, player, g_game.getUnitRoom(player), level.number, mousePressed, GetTickCount());
 	if (action.kind == Kind::None) return;
 	constexpr const char* NAMES[] = { "", "to the belt", "pick up", "hold", "place", "not moved" };
 	Log("potion %.3s %u %s (life %d, mana %d, rejuvenation %d)", reinterpret_cast<const char*>(&action.code), action.id, NAMES[action.kind],
 		g_potions.Count(target_finder::Life), g_potions.Count(target_finder::Mana), g_potions.Count(target_finder::Rejuvenation));
 }
 
+void SortBackpack(d2::Unit* player) {
+	if (*g_game.mode > d2::LAST_OFFLINE_MODE) {
+		g_game.print(L"Target Finder works only in single player.", COLOR_RED);
+		return;
+	}
+	const int moves = g_sorter.Start(player->inventory, GetTickCount());
+	Log("backpack: %d moves", moves);
+	if (moves == 0) g_game.print(L"The backpack is already organized.", COLOR_GREEN);
+}
+
+// While an item is on the cursor for a moment, a click would drop it. This takes the clicks away.
+void DropClicks() {
+	if (!g_potions.IsHolding(GetTickCount()) && !g_sorter.IsHolding()) return;
+	MSG message;
+	for (const UINT click : { WM_LBUTTONDOWN, WM_LBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONDBLCLK })
+		while (g_peekMessage(&message, nullptr, click, click, PM_REMOVE)) {}
+}
+
 // The game asks this just before it uses an item. The answer 1 stops the use and keeps the item.
 auto __fastcall OnUseItem(d2::Unit* item, uint32_t forMercenary) -> int {
-	if (forMercenary == 0 && *g_game.mode <= d2::LAST_OFFLINE_MODE && g_potions.IsWasted(g_potionGame, g_game.getPlayer(), item)) {
+	if (forMercenary == 0 && *g_game.mode <= d2::LAST_OFFLINE_MODE && g_potions.IsWasted(g_itemGame, g_game.getPlayer(), item)) {
 		if (const auto now = GetTickCount(); now - g_potionMessage > POTION_MESSAGE_INTERVAL) {
 			g_potionMessage = now;
 			g_game.print(L"Potion kept: you do not need it now.", COLOR_GREEN);
 		}
 		return 1;
 	}
-	return g_potionGame.isBusy(item);
+	return g_itemGame.isBusy(item);
 }
 
 auto __fastcall OnUseFromBackpack(d2::Unit* item) -> int { return OnUseItem(item, 0); }
@@ -272,6 +300,7 @@ void OnMainLoop() {
 	const auto* level  = CurrentLevel(player);
 	if (!level) {
 		ForgetTargets();
+		g_sorter.Stop();
 		if (!player) {  // the game ended; without a room, the player is only between two areas
 			g_destination = 0;
 			g_potions.Forget();
@@ -290,7 +319,8 @@ void OnMainLoop() {
 	const bool active  = process == GetCurrentProcessId();
 	const bool upper   = IsPressed(g_revealKey, active);
 	const bool toggle  = upper && IsHeld(VK_CONTROL);
-	const bool reveal  = upper && !toggle;
+	const bool sort    = upper && !toggle && IsHeld(VK_SHIFT);
+	const bool reveal  = upper && !toggle && !sort;
 	const bool moved   = level->number != g_lastLevel;
 	const bool entered = g_auto && moved && *g_game.mode <= d2::LAST_OFFLINE_MODE;
 	g_lastLevel        = level->number;
@@ -319,8 +349,9 @@ void OnMainLoop() {
 	}
 	if (toggle) {
 		g_potions.settings.enabled = !g_potions.settings.enabled;
-		g_game.print(g_potions.settings.enabled ? L"Potion organizer on." : L"Potion organizer off.", COLOR_GREEN);
+		g_game.print(g_potions.settings.enabled ? L"Potion and gold organizer on." : L"Potion and gold organizer off.", COLOR_GREEN);
 	}
+	if (sort) SortBackpack(player);
 	OrganizePotions(player, *level);
 	if (reveal || entered) {
 		g_waiting = true;
@@ -335,6 +366,7 @@ auto WINAPI OnPeekMessage(MSG* message, HWND window, UINT first, UINT last, UINT
 	if (reinterpret_cast<uintptr_t>(__builtin_return_address(0)) == g_base + d2::MAIN_LOOP_RETURN && !busy) {
 		busy = true;
 		OnMainLoop();
+		DropClicks();
 		busy = false;
 	}
 	return g_peekMessage(message, window, first, last, remove);
@@ -373,6 +405,7 @@ void ReadSettings() {
 			else column.reset();
 		}
 	}
+	potions.gold                                = GetPrivateProfileIntW(L"gold", L"pick_up", 1, path) != 0;
 	potions.fullPercent                         = read(L"full", potions.fullPercent);
 }
 
@@ -425,7 +458,7 @@ void Start(HMODULE self) {
 	g_draw        = d2::LoadDrawApi(g_base);
 	g_nextDrawing = reinterpret_cast<void (*)()>(g_base + d2::DRAW_CALL_TARGET);
 	g_peekMessage = *reinterpret_cast<decltype(&PeekMessageA)*>(g_base + d2::PEEK_MESSAGE_IMPORT);
-	g_potionGame  = d2::LoadPotionApi(g_base);
+	g_itemGame  = d2::LoadItemApi(g_base);
 	if (!PatchCall(d2::USE_FROM_BELT_CALL, OnUseFromBelt) || !PatchCall(d2::USE_FROM_BACKPACK_CALL, reinterpret_cast<void (*)()>(OnUseFromBackpack))
 		|| !PatchCall(d2::DRAW_CALL, OnDraw) || !Patch(d2::PEEK_MESSAGE_IMPORT, &OnPeekMessage)) {
 		Log("off: could not change the game in memory");
