@@ -2,11 +2,35 @@
 
 A personal, offline mod for the original Diablo II: Lord of Destruction.
 
+## Demo
+
+Screenshots of the mod in version 1.14d, in Act 3.
+
+**Follow a target.** The arrow, the distance and the line on the automap follow the way on foot, over the bridges.
+
+![An arrow and a line lead over a bridge to the Spider Cavern, 704 m away](demo/route-on-foot.png)
+
+**Reveal the area and pick a target.** The whole Spider Forest is revealed, and the arrow points to Kurast Docks.
+
+![The revealed Spider Forest, with an arrow to Kurast Docks](demo/target-arrow.png)
+
+**Parchment automap.** The first image is an early version with plain shapes. The second one is the current style.
+
+| Early version | Now |
+|---|---|
+| ![The forest and the rivers as plain shapes](demo/forest-before.png) | ![The same forest as a parchment map](demo/forest-parchment.png) |
+
+The floor of a cave fills in as you explore it, or all at once with the Target Finder.
+
+![The Spider Cavern on the parchment map](demo/cave-parchment.png)
+
+## Components
+
 | Component | What it does | Status |
 |---|---|---|
 | [Map Target](plugins/map-target/README.md) | Locks a place on the automap and shows an on-screen indicator to it | For Resurrected only; must be rewritten for the original game |
 | [Target Finder](plugins/target-finder/README.md) | Reveals the automap of the current area and shows an arrow to the target or the area you pick | For 1.14d; works in the running game |
-| [Automap tool](tools/automap/README.md) | Redraws the automap as a parchment map | Parchment style works in 1.14d; markers, chests and mini map not checked yet |
+| [Automap tool](tools/automap/README.md) | Redraws the automap as a parchment map | Parchment style works in 1.14d; chests and mini map not checked yet |
 
 ![Map Target in a simulated scene](docs/images/map-target-simulated.png)
 
@@ -15,13 +39,14 @@ A personal, offline mod for the original Diablo II: Lord of Destruction.
 ```
 plugins/   D2RLoader plugins (C++20), each with its source, tests and build script
 tools/     Python tools that generate mod files
+demo/      Screenshots of the mod in the game
 dist/      Built files, ready to install
 docs/      Images for the documentation
 ```
 
 ## Game files
 
-Do not commit files extracted from the game, or images made from them. They belong to Blizzard Entertainment.
+Do not commit files extracted from the game, or images made from them, except screenshots of the mod in `demo/`. They belong to Blizzard Entertainment.
 
 ## Credits
 
