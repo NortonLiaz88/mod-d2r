@@ -10,7 +10,7 @@ A Christmas theme covers the outdoor areas with snow.
 
 Revealing the map, the arrow, the routes to other areas, the way on foot, the potions, the gold, the backpack and the
 item hints work in the running game. The marked points and the Christmas theme pass their tests with a fake game, but have
-not been tested in a running game yet.
+not been tested in a running game yet. The same goes for the icons of waypoints that the parchment map used to hide.
 
 ## Install
 
@@ -116,6 +116,10 @@ If something goes wrong, `target-finder.log`, in the same folder, says what happ
 Windows, and changes no file of the game. In memory, it replaces the pointer to `PeekMessageA`, to run once in
 each turn of the main loop, two calls in the function that draws a frame, to draw the arrow under the game's panels and the
 item hints over them, and two calls made just before the game uses an item, to keep the potions that you do not need.
+
+On the automap, the game keeps one floor icon for each place. The [parchment map](../../tools/automap) gives an icon to plain
+ground too, and that hid the waypoints, bridges and other floor icons on top of it. One changed call lets them take the place
+of the ground.
 
 The snow on the ground needs no files either. When the game loads the pixels of a tile, one more changed call gives them the
 nearest light colors of the palette of that act.

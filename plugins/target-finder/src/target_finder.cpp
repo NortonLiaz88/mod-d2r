@@ -104,7 +104,7 @@ void Reveal() {
 		g_game.print(L"Target Finder works only in single player.", COLOR_RED);
 		return;
 	}
-	Log("revealed area %u: %d rooms, %d objects", result.level, result.rooms, result.objects);
+	Log("revealed area %u: %d rooms, %d objects, %d waypoint tiles", result.level, result.rooms, result.objects, result.waypointTiles);
 	g_game.print(L"Map revealed.", COLOR_GREEN);
 }
 
@@ -289,6 +289,9 @@ void __stdcall OnTileLoaded(d2::Tile* tile) {
 	g_tileGame.finishTile(tile);
 	g_christmas.OnTileLoaded(g_tileGame, tile);
 }
+
+// Game.exe calls this to add the icon of a floor or wall tile to the automap.
+void __fastcall OnTileIcon(d2::AutomapCell* cell, d2::AutomapCell** tree) { target_finder::AddTileCell(g_game, cell, tree); }
 
 // Game.exe calls this in each frame, after the automap and before the panels.
 void OnDraw() {
@@ -532,7 +535,8 @@ void Start(HMODULE self) {
 	g_hintGame    = d2::LoadHintApi(g_base);
 	g_tileGame    = d2::LoadTileApi(g_base);
 	if (!PatchCall(d2::USE_FROM_BELT_CALL, OnUseFromBelt) || !PatchCall(d2::USE_FROM_BACKPACK_CALL, reinterpret_cast<void (*)()>(OnUseFromBackpack))
-		|| !PatchCall(d2::TILE_LOADED_CALL, reinterpret_cast<void (*)()>(OnTileLoaded)) || !PatchCall(d2::PANEL_DRAW_CALL, OnDrawPanels) || !PatchCall(d2::DRAW_CALL, OnDraw) || !Patch(d2::PEEK_MESSAGE_IMPORT, &OnPeekMessage)) {
+		|| !PatchCall(d2::TILE_LOADED_CALL, reinterpret_cast<void (*)()>(OnTileLoaded)) || !PatchCall(d2::TILE_ICON_CALL, reinterpret_cast<void (*)()>(OnTileIcon))
+		|| !PatchCall(d2::PANEL_DRAW_CALL, OnDrawPanels) || !PatchCall(d2::DRAW_CALL, OnDraw) || !Patch(d2::PEEK_MESSAGE_IMPORT, &OnPeekMessage)) {
 		Log("off: could not change the game in memory");
 		return;
 	}
