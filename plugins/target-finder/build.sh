@@ -7,13 +7,15 @@ OUTPUT=../../dist/target-finder
 mkdir -p build "$OUTPUT"
 FLAGS=(-std=c++20 -O2 -Wall -Wextra -Wno-cast-function-type -static)
 
-echo "== Fake game test"
-i686-w64-mingw32-g++ "${FLAGS[@]}" tests/reveal_test.cpp -o build/reveal_test.exe
-if command -v wine >/dev/null; then
-	WINEDEBUG=-all wine build/reveal_test.exe
-else
-	echo "skipped: wine is not installed"
-fi
+echo "== Fake game tests"
+for test in reveal_test targets_test; do
+	i686-w64-mingw32-g++ "${FLAGS[@]}" "tests/$test.cpp" -o "build/$test.exe"
+	if command -v wine >/dev/null; then
+		WINEDEBUG=-all wine "build/$test.exe"
+	else
+		echo "skipped: wine is not installed"
+	fi
+done
 
 echo "== Windows DLL"
 i686-w64-mingw32-g++ "${FLAGS[@]}" -shared -s src/target_finder.cpp src/version_proxy.cpp src/version.def \

@@ -1,7 +1,10 @@
 // Target Finder for Diablo II 1.14d. Loaded by Game.exe as version.dll (see version_proxy.cpp).
-// It changes one pointer in memory, so that it runs once in each turn of the game's main loop.
+// It changes one pointer in memory, so that it runs once in each turn of the game's main loop,
+// and one call, so that it draws once in each frame.
+#include "arrow.h"
 #include "game.h"
 #include "reveal.h"
+#include "targets.h"
 
 #include <cstdarg>
 #include <cstdio>
@@ -11,15 +14,27 @@ namespace {
 
 constexpr int COLOR_GREEN = 2, COLOR_RED = 1;
 
-d2::Api   g_game;
-uintptr_t g_base     = 0;
-bool      g_greeted  = false;
-bool      g_keyDown  = false;
-bool      g_waiting  = false;  // the key was pressed, but the area is not ready
-DWORD     g_waitEnd  = 0;
-int       g_key      = VK_F11;
-bool      g_auto     = false;
-uint32_t  g_lastLevel = 0;
+struct Key {
+	int  code;
+	bool down = false;
+};
+
+d2::Api     g_game;
+d2::DrawApi g_draw;
+uintptr_t   g_base    = 0;
+bool        g_greeted = false;
+Key         g_revealKey { VK_F11 }, g_targetKey { VK_F9 };
+bool        g_waiting   = false;  // the key was pressed, but the area is not ready
+DWORD       g_waitEnd   = 0;
+bool        g_auto      = false;
+uint32_t    g_lastLevel = 0;
+
+std::vector<target_finder::Target> g_targets;  // the targets of the area g_targetLevel
+uint32_t                           g_targetLevel = 0;
+size_t                             g_selected    = 0;
+bool                               g_following   = false;
+void (*g_nextDrawing)()                          = nullptr;  // the function that the game called at this point
+
 wchar_t   g_folder[MAX_PATH];
 decltype(&PeekMessageA) g_peekMessage = nullptr;
 
@@ -66,10 +81,60 @@ void Reveal() {
 	g_game.print(L"Map revealed.", COLOR_GREEN);
 }
 
+auto CurrentLevel(d2::Unit* player) -> const d2::Level* {
+	auto* room = player ? g_game.getUnitRoom(player) : nullptr;
+	return room && room->room2 ? room->room2->level : nullptr;
+}
+
+void ForgetTargets() {
+	g_targets.clear();
+	g_targetLevel = 0;
+	g_following   = false;
+}
+
+void SelectNextTarget(d2::Unit* player, const d2::Level& level) {
+	if (*g_game.mode > d2::LAST_OFFLINE_MODE) {
+		g_game.print(L"Target Finder works only in single player.", COLOR_RED);
+		return;
+	}
+	if (g_targetLevel != level.number) {
+		const auto position = target_finder::PixelsToWorld(g_draw.unitX(player), g_draw.unitY(player));
+		g_targets           = target_finder::CollectTargets(g_game, level, position.x, position.y);
+		g_targetLevel       = level.number;
+		g_following         = false;
+		Log("area %u: %u targets, player at %d,%d", level.number, static_cast<unsigned>(g_targets.size()), position.x, position.y);
+		for (const auto& target : g_targets) Log("  %ls (kind %d) at %d,%d", target.name, target.kind, target.x, target.y);
+	}
+	if (g_targets.empty()) {
+		g_game.print(L"No targets in this area.", COLOR_RED);
+		return;
+	}
+	g_selected  = g_following ? (g_selected + 1) % g_targets.size() : 0;
+	g_following = true;
+}
+
+// Game.exe calls this in each frame, after the automap and before the panels.
+void OnDraw() {
+	if (g_following) {
+		auto*       player = g_game.getPlayer();
+		const auto* level  = CurrentLevel(player);
+		if (level && level->number == g_targetLevel) target_finder::DrawTarget(g_draw, player, g_targets[g_selected]);
+	}
+	g_nextDrawing();
+}
+
+auto IsPressed(Key& key, bool active) -> bool {
+	const bool down    = active && (GetAsyncKeyState(key.code) & 0x8000) != 0;
+	const bool pressed = down && !key.down;
+	key.down           = down;
+	return pressed;
+}
+
 void OnMainLoop() {
-	auto* player = g_game.getPlayer();
-	auto* room   = player ? g_game.getUnitRoom(player) : nullptr;
-	if (!room || !room->room2 || !room->room2->level) {
+	auto*       player = g_game.getPlayer();
+	const auto* level  = CurrentLevel(player);
+	if (!level) {
+		ForgetTargets();
 		g_waiting   = false;
 		g_lastLevel = 0;
 		return;
@@ -81,13 +146,16 @@ void OnMainLoop() {
 	}
 	DWORD process = 0;
 	GetWindowThreadProcessId(GetForegroundWindow(), &process);
-	const bool down    = process == GetCurrentProcessId() && (GetAsyncKeyState(g_key) & 0x8000) != 0;
-	const bool pressed = down && !g_keyDown;
-	g_keyDown          = down;
-	const auto level   = room->room2->level->number;
-	const bool entered = g_auto && level != g_lastLevel && *g_game.mode <= d2::LAST_OFFLINE_MODE;
-	g_lastLevel        = level;
-	if (pressed || entered) {
+	const bool active  = process == GetCurrentProcessId();
+	const bool reveal  = IsPressed(g_revealKey, active);
+	const bool entered = g_auto && level->number != g_lastLevel && *g_game.mode <= d2::LAST_OFFLINE_MODE;
+	g_lastLevel        = level->number;
+	if (level->number != g_targetLevel) ForgetTargets();
+	if (IsPressed(g_targetKey, active)) {
+		if (GetAsyncKeyState(VK_SHIFT) & 0x8000) g_following = false;
+		else SelectNextTarget(player, *level);
+	}
+	if (reveal || entered) {
 		g_waiting = true;
 		g_waitEnd = GetTickCount() + 3000;
 	}
@@ -105,13 +173,30 @@ auto WINAPI OnPeekMessage(MSG* message, HWND window, UINT first, UINT last, UINT
 	return g_peekMessage(message, window, first, last, remove);
 }
 
-void ReadSettings() {
-	wchar_t path[MAX_PATH + 32], key[16];
-	swprintf(path, MAX_PATH + 32, L"%lstarget-finder.ini", g_folder);
-	GetPrivateProfileStringW(L"reveal", L"key", L"F11", key, 16, path);
+auto ReadKey(const wchar_t* path, const wchar_t* section, int fallback) -> int {
+	wchar_t key[16];
+	GetPrivateProfileStringW(section, L"key", L"", key, 16, path);
 	int number = 0;
-	if (swscanf(key, L"F%d", &number) == 1 && number >= 1 && number <= 12) g_key = VK_F1 + number - 1;
-	g_auto = GetPrivateProfileIntW(L"reveal", L"automatic", 0, path) != 0;
+	return swscanf(key, L"F%d", &number) == 1 && number >= 1 && number <= 12 ? VK_F1 + number - 1 : fallback;
+}
+
+void ReadSettings() {
+	wchar_t path[MAX_PATH + 32];
+	swprintf(path, MAX_PATH + 32, L"%lstarget-finder.ini", g_folder);
+	g_revealKey.code = ReadKey(path, L"reveal", VK_F11);
+	g_targetKey.code = ReadKey(path, L"target", VK_F9);
+	g_auto           = GetPrivateProfileIntW(L"reveal", L"automatic", 0, path) != 0;
+}
+
+template <typename T>
+auto Patch(uint32_t offset, T value) -> bool {
+	auto* place = reinterpret_cast<void*>(g_base + offset);
+	DWORD old   = 0;
+	if (!VirtualProtect(place, sizeof(value), PAGE_EXECUTE_READWRITE, &old)) return false;
+	memcpy(place, &value, sizeof(value));
+	VirtualProtect(place, sizeof(value), old, &old);
+	FlushInstructionCache(GetCurrentProcess(), place, sizeof(value));
+	return true;
 }
 
 auto IsSupportedGame(const uint8_t* base) -> bool {
@@ -144,16 +229,15 @@ void Start(HMODULE self) {
 	ReadSettings();
 	g_game = d2::LoadApi(g_base);
 	AddVectoredExceptionHandler(0, LogCrash);
-	auto* slot = reinterpret_cast<decltype(&PeekMessageA)*>(g_base + d2::PEEK_MESSAGE_IMPORT);
-	DWORD old  = 0;
-	if (!VirtualProtect(slot, sizeof(*slot), PAGE_READWRITE, &old)) {
-		Log("off: could not change the message function");
+	g_draw        = d2::LoadDrawApi(g_base);
+	g_nextDrawing = reinterpret_cast<void (*)()>(g_base + d2::DRAW_CALL_TARGET);
+	g_peekMessage = *reinterpret_cast<decltype(&PeekMessageA)*>(g_base + d2::PEEK_MESSAGE_IMPORT);
+	const auto distance = reinterpret_cast<uintptr_t>(OnDraw) - (g_base + d2::DRAW_CALL + 5);  // a call holds the distance to its target
+	if (!Patch(d2::DRAW_CALL + 1, static_cast<uint32_t>(distance)) || !Patch(d2::PEEK_MESSAGE_IMPORT, &OnPeekMessage)) {
+		Log("off: could not change the game in memory");
 		return;
 	}
-	g_peekMessage = *slot;
-	*slot         = OnPeekMessage;
-	VirtualProtect(slot, sizeof(*slot), old, &old);
-	Log("started, key F%d, automatic %d", g_key - VK_F1 + 1, g_auto);
+	Log("started, reveal key F%d, target key F%d, automatic %d", g_revealKey.code - VK_F1 + 1, g_targetKey.code - VK_F1 + 1, g_auto);
 }
 
 }

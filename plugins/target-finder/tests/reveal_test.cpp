@@ -57,7 +57,7 @@ static auto __fastcall GetLayerInfo(uint32_t) -> LayerInfo* { return &g_info; }
 static auto __stdcall GetObjectRow(uint32_t id) -> const uint8_t* { return reinterpret_cast<const uint8_t*>(g_objectRows[id]); }
 
 int main() {
-	Api game { GetPlayer, GetUnitRoom, AddRoom, RemoveRoom, RevealRoom, NewCell, AddCell, GetLayerInfo, GetObjectRow, nullptr, &g_act, &g_layerPointer, &g_mode };
+	Api game { GetPlayer, GetUnitRoom, AddRoom, RemoveRoom, RevealRoom, NewCell, AddCell, GetLayerInfo, GetObjectRow, nullptr, &g_act, &g_layerPointer, &g_mode, nullptr, nullptr, nullptr };
 	PresetUnit randomObject { 0, 580, 1, nullptr, 0, 2, 1 };
 	PresetUnit plain { 0, 5, 1, &randomObject, 0, 2, 1 };
 	PresetUnit monster { 0, 6, 1, &plain, 0, 1, 1 };

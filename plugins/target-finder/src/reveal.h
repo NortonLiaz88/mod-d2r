@@ -1,6 +1,6 @@
 #pragma once
 // Reveals the whole automap of the area where the player is.
-#include "game.h"
+#include "loaded_room.h"
 
 namespace target_finder {
 
@@ -42,21 +42,17 @@ inline auto RevealCurrentLevel(const d2::Api& game) -> RevealResult {
 	auto* room2  = room1 ? room1->room2 : nullptr;
 	auto* level  = room2 ? room2->level : nullptr;
 	auto* layer  = *game.layer;
-	auto* act    = *game.act;
-	if (!level || !level->firstRoom || !layer || !act) return result;
+	if (!level || !level->firstRoom || !layer || !*game.act) return result;
 	// Right after a change of area the game may still show the map of the previous one.
 	const auto* info = game.getLayerInfo(level->number);
 	if (!info || info->layer != layer->number) return result;
 
 	for (auto* room = level->firstRoom; room; room = room->next) {
-		const bool load = room->room1 == nullptr;
-		if (load) game.addRoom(act, level->number, room->x, room->y, nullptr);
-		if (room->room1) {
-			game.revealRoom(room->room1, 1, layer);
-			result.objects += RevealObjects(game, *room, *layer);
-			++result.rooms;
-		}
-		if (load) game.removeRoom(act, level->number, room->x, room->y, nullptr);
+		const LoadedRoom loaded(game, *room);
+		if (!room->room1) continue;
+		game.revealRoom(room->room1, 1, layer);
+		result.objects += RevealObjects(game, *room, *layer);
+		++result.rooms;
 	}
 	result.status = RevealResult::Done;
 	result.level  = level->number;
