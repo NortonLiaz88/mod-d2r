@@ -9,7 +9,7 @@ It also picks up gold, organizes the backpack, and says which items to wear, put
 A Christmas theme brings snow, lights and Santa hats.
 
 Revealing the map, the arrow, the routes to other areas, the way on foot, the potions, the gold, the backpack and the
-item hints work in the running game. The marked points, the pictures of monsters with Santa hats and the lights on the trees pass their tests with a fake game, but have
+item hints work in the running game. The Santa hats work there too, also with a Glide wrapper (`-3dfx`). The marked points and the lights on the trees pass their tests with a fake game, but have
 not been tested in a running game yet. The same goes for the icons of waypoints that the parchment map used to hide.
 
 ## Install
