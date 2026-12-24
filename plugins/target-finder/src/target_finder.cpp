@@ -3,6 +3,7 @@
 // and one call, so that it draws once in each frame.
 #include "arrow.h"
 #include "game.h"
+#include "potions.h"
 #include "reveal.h"
 #include "routes.h"
 #include "targets.h"
@@ -13,7 +14,8 @@
 
 namespace {
 
-constexpr int COLOR_GREEN = 2, COLOR_RED = 1;
+constexpr int   COLOR_GREEN = 2, COLOR_RED = 1, COLOR_BLUE = 3, COLOR_PURPLE = 11;
+constexpr DWORD POTION_MESSAGE_INTERVAL = 2000;
 
 struct Key {
 	int  code;
@@ -44,6 +46,9 @@ target_finder::Target              g_destinationName {};
 wchar_t                            g_routeNote[80];
 bool                               g_routeWaiting = false;  // the player entered an area that is not ready
 DWORD                              g_routeStart   = 0;
+d2::PotionApi                      g_potionGame;
+target_finder::PotionOrganizer     g_potions;
+DWORD                              g_potionMessage = 0;  // when the last message about a potion was printed
 void (*g_nextDrawing)()                          = nullptr;  // the function that the game called at this point
 
 wchar_t   g_folder[MAX_PATH];
@@ -190,8 +195,56 @@ void MarkPoint(d2::Unit* player, const d2::Level& level) {
 	Follow(target);
 }
 
+// "Life 8/10  Mana 10/10  Rejuvenation 2/4", above the life of the character.
+void DrawPotions() {
+	constexpr struct {
+		const wchar_t* name;
+		int            color;
+	} LABELS[] = { { L"Life", COLOR_RED }, { L"Mana", COLOR_BLUE }, { L"Rejuvenation", COLOR_PURPLE } };
+	const int font = g_draw.setFont(target_finder::FONT);
+	int       x    = 10;
+	const int y    = *g_draw.screenHeight - 118;
+	for (int type = 0; type < target_finder::POTION_TYPES; ++type) {
+		wchar_t text[40];
+		swprintf(text, std::size(text), L"%ls %d/%d", LABELS[type].name, g_potions.Count(static_cast<target_finder::PotionType>(type)), g_potions.settings.wanted[type]);
+		g_draw.text(text, x, y, LABELS[type].color, 0);
+		x += g_draw.textWidth(text) + 14;
+	}
+	g_draw.setFont(font);
+}
+
+void OrganizePotions(d2::Unit* player, const d2::Level& level) {
+	using Kind = target_finder::PotionAction;
+	if (*g_game.mode > d2::LAST_OFFLINE_MODE) return;
+	const auto action = g_potions.Update(g_potionGame, player, g_game.getUnitRoom(player), level.number, GetTickCount());
+	if (action.kind == Kind::None) return;
+	const char* name = action.kind == Kind::MoveToBelt ? "to the belt" : action.kind == Kind::PickUp ? "picked up" : "not moved";
+	Log("potion %.3s %u %s (life %d, mana %d, rejuvenation %d)", reinterpret_cast<const char*>(&action.code), action.id, name,
+		g_potions.Count(target_finder::Life), g_potions.Count(target_finder::Mana), g_potions.Count(target_finder::Rejuvenation));
+}
+
+// The game asks this just before it uses an item. The answer 1 stops the use and keeps the item.
+auto __fastcall OnUseItem(d2::Unit* item, uint32_t forMercenary) -> int {
+	if (forMercenary == 0 && *g_game.mode <= d2::LAST_OFFLINE_MODE && g_potions.IsWasted(g_potionGame, g_game.getPlayer(), item)) {
+		if (const auto now = GetTickCount(); now - g_potionMessage > POTION_MESSAGE_INTERVAL) {
+			g_potionMessage = now;
+			g_game.print(L"Potion kept: you do not need it now.", COLOR_GREEN);
+		}
+		return 1;
+	}
+	return g_potionGame.isBusy(item);
+}
+
+auto __fastcall OnUseFromBackpack(d2::Unit* item) -> int { return OnUseItem(item, 0); }
+
+// The game keeps "for the mercenary" in ebx at this call.
+__attribute__((naked)) void OnUseFromBelt() {
+	asm("movl %%ebx, %%edx\n\tjmp %P0" : : "i"(OnUseItem));
+}
+
 // Game.exe calls this in each frame, after the automap and before the panels.
 void OnDraw() {
+	if (g_potions.settings.enabled && g_lastLevel != 0 && *g_game.mode <= d2::LAST_OFFLINE_MODE) DrawPotions();
 	if (g_following) {
 		auto*       player = g_game.getPlayer();
 		const auto* level  = CurrentLevel(player);
@@ -218,7 +271,10 @@ void OnMainLoop() {
 	const auto* level  = CurrentLevel(player);
 	if (!level) {
 		ForgetTargets();
-		if (!player) g_destination = 0;  // the game ended; without a room, the player is only between two areas
+		if (!player) {  // the game ended; without a room, the player is only between two areas
+			g_destination = 0;
+			g_potions.Forget();
+		}
 		g_waiting   = false;
 		g_lastLevel = 0;
 		return;
@@ -231,7 +287,9 @@ void OnMainLoop() {
 	DWORD process = 0;
 	GetWindowThreadProcessId(GetForegroundWindow(), &process);
 	const bool active  = process == GetCurrentProcessId();
-	const bool reveal  = IsPressed(g_revealKey, active);
+	const bool upper   = IsPressed(g_revealKey, active);
+	const bool toggle  = upper && IsHeld(VK_CONTROL);
+	const bool reveal  = upper && !toggle;
 	const bool moved   = level->number != g_lastLevel;
 	const bool entered = g_auto && moved && *g_game.mode <= d2::LAST_OFFLINE_MODE;
 	g_lastLevel        = level->number;
@@ -258,6 +316,11 @@ void OnMainLoop() {
 		g_routeWaiting = false;
 		if (g_destination != 0) ContinueRoute(player, *level);
 	}
+	if (toggle) {
+		g_potions.settings.enabled = !g_potions.settings.enabled;
+		g_game.print(g_potions.settings.enabled ? L"Potion organizer on." : L"Potion organizer off.", COLOR_GREEN);
+	}
+	OrganizePotions(player, *level);
 	if (reveal || entered) {
 		g_waiting = true;
 		g_waitEnd = GetTickCount() + 3000;
@@ -290,6 +353,14 @@ void ReadSettings() {
 	g_targetKey.code = ReadKey(path, L"target", VK_F9);
 	g_marks          = GetPrivateProfileIntW(L"target", L"mark", 1, path) != 0;
 	g_auto           = GetPrivateProfileIntW(L"reveal", L"automatic", 0, path) != 0;
+
+	auto&      potions = g_potions.settings;
+	const auto read    = [&](const wchar_t* name, int fallback) { return static_cast<int>(GetPrivateProfileIntW(L"potions", name, fallback, path)); };
+	potions.enabled                             = read(L"enabled", potions.enabled) != 0;
+	potions.wanted[target_finder::Life]         = read(L"life", potions.wanted[target_finder::Life]);
+	potions.wanted[target_finder::Mana]         = read(L"mana", potions.wanted[target_finder::Mana]);
+	potions.wanted[target_finder::Rejuvenation] = read(L"rejuvenation", potions.wanted[target_finder::Rejuvenation]);
+	potions.fullPercent                         = read(L"full", potions.fullPercent);
 }
 
 template <typename T>
@@ -301,6 +372,11 @@ auto Patch(uint32_t offset, T value) -> bool {
 	VirtualProtect(place, sizeof(value), old, &old);
 	FlushInstructionCache(GetCurrentProcess(), place, sizeof(value));
 	return true;
+}
+
+// Sends a call of the game to another function. The instruction holds the distance to its target.
+auto PatchCall(uint32_t offset, void (*target)()) -> bool {
+	return Patch(offset + 1, static_cast<uint32_t>(reinterpret_cast<uintptr_t>(target) - (g_base + offset + 5)));
 }
 
 auto IsSupportedGame(const uint8_t* base) -> bool {
@@ -336,8 +412,9 @@ void Start(HMODULE self) {
 	g_draw        = d2::LoadDrawApi(g_base);
 	g_nextDrawing = reinterpret_cast<void (*)()>(g_base + d2::DRAW_CALL_TARGET);
 	g_peekMessage = *reinterpret_cast<decltype(&PeekMessageA)*>(g_base + d2::PEEK_MESSAGE_IMPORT);
-	const auto distance = reinterpret_cast<uintptr_t>(OnDraw) - (g_base + d2::DRAW_CALL + 5);  // a call holds the distance to its target
-	if (!Patch(d2::DRAW_CALL + 1, static_cast<uint32_t>(distance)) || !Patch(d2::PEEK_MESSAGE_IMPORT, &OnPeekMessage)) {
+	g_potionGame  = d2::LoadPotionApi(g_base);
+	if (!PatchCall(d2::USE_FROM_BELT_CALL, OnUseFromBelt) || !PatchCall(d2::USE_FROM_BACKPACK_CALL, reinterpret_cast<void (*)()>(OnUseFromBackpack))
+		|| !PatchCall(d2::DRAW_CALL, OnDraw) || !Patch(d2::PEEK_MESSAGE_IMPORT, &OnPeekMessage)) {
 		Log("off: could not change the game in memory");
 		return;
 	}

@@ -4,9 +4,10 @@ A plugin for the original Diablo II: Lord of Destruction, version 1.14d, in sing
 
 It reveals the whole automap of the area where you are, with its exits, waypoint, chests and quest objects.
 It also lets you pick a target in that area, or an important area of the act, and follow an arrow to it.
+And it organizes your potions: it fills the belt, picks up the ones you need, and does not let you waste them.
 
 Revealing the map, the arrow, the routes to other areas and the way on foot work in the running game. The marked points
-pass their tests with a fake game, but have not been tested in a running game yet.
+and the potion organizer pass their tests with a fake game, but have not been tested in a running game yet.
 
 ## Install
 
@@ -26,6 +27,7 @@ To uninstall, delete both files.
 | Ctrl + F9 | Go to the next important area of the act, in the order of the story |
 | Middle mouse button | Mark the point under the mouse on the open automap |
 | Shift + F9 | Hide the arrow |
+| Ctrl + F11 | Turn the potion organizer on or off |
 
 The targets come in this order: quest objects, exits, waypoint, bosses with a fixed place, special chests.
 In each group, the first one is the closest to where you were when you first pressed the key in that area.
@@ -38,17 +40,36 @@ On the way to another area, the arrow points at the exit that leads there and sh
 last area it points at the quest object or the boss, if the map places one. The way does not use waypoints or portals that
 open during the game, so Canyon of the Magi and the temple of Nihlathak are not reachable from their towns.
 
-`target-finder.ini` changes the keys, turns off the marks, or reveals each area when you enter it.
+### Potions
+
+The screen shows how many potions you carry, above your life, for example `Life 8/10  Mana 10/10  Rejuvenation 2/4`.
+The organizer never drinks for you. It does three things:
+
+- **Fills the belt** with the potions of the backpack, the weakest first. An empty column waits for the type it had before.
+- **Picks up potions** that are very close to you, until you carry the number in `target-finder.ini`. It takes the strongest
+  first, and leaves the ones that you dropped. It does not pick up in towns.
+- **Keeps a potion that you do not need.** With 95% of your life or more, the key of a life potion does nothing. The same
+  goes for mana. A rejuvenation potion is kept only when both are full. Potions for the mercenary are never stopped.
+
+It waits while you hold an item, or while the inventory, the stash, a shop, a conversation or the menu is open.
+The game picks the column for a potion from the ground, so it can use an empty column of another type.
+
+### Settings
+
+`target-finder.ini` changes the keys and the number of potions, turns off the marks, or reveals each area when you enter it.
 
 If something goes wrong, `target-finder.log`, in the same folder, says what happened.
 
 ## How it works
 
 `Game.exe` loads `version.dll` from its own folder before the one in Windows. The plugin passes the original functions on to
-Windows, and changes no file of the game. In memory, it replaces two things: the pointer to `PeekMessageA`, to run once in
-each turn of the main loop, and one call in the function that draws a frame, to draw the arrow under the game's panels.
+Windows, and changes no file of the game. In memory, it replaces the pointer to `PeekMessageA`, to run once in
+each turn of the main loop, one call in the function that draws a frame, to draw the arrow under the game's panels, and two
+calls made just before the game uses an item, to keep the potions that you do not need.
 
-It turns itself off if `Game.exe` is not version 1.14d, and it never reveals the map or lists targets in a network game.
+To move or pick up a potion, it sends the same command as your click, so the game applies its own rules.
+
+It turns itself off if `Game.exe` is not version 1.14d, and it does nothing in a network game.
 
 The addresses in `src/game.h` were checked in the disassembly of `Game.exe` 1.14.3.71.
 Most were first found in [d2bs](https://github.com/noah-/d2bs/blob/master/D2Ptrs.h).
