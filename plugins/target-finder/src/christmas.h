@@ -243,7 +243,10 @@ inline auto ReadPalette(const d2::TileApi& game, const std::string& name, uint8_
 
 class ChristmasTheme {
 public:
-	bool enabled = true;
+	bool enabled     = true;
+	bool snowfall    = true;
+	bool screenEdges = true;  // the lights at the top and the snow on the bar at the bottom
+	bool snowOnTrees = true;
 
 	// Call it after the game loads the pixels of a tile.
 	void OnTileLoaded(const d2::TileApi& game, d2::Tile* tile) {
@@ -259,24 +262,25 @@ public:
 			tree = &(m_trees[tile] = { tile->blocks, { start, start + size }, 0 });
 			m_bytes += size;
 		}
-		if (enabled) CoverTile(*tile, *colors);
+		if (enabled && snowOnTrees) CoverTile(*tile, *colors);
 		if (tree) tree->now = HashOf(*tile);
 	}
 
-	// Turns the theme on or off, also for the trees that the game has already loaded.
-	void Toggle(const d2::TileApi& game) {
-		enabled = !enabled;
+	// Call it after a change of `enabled` or `snowOnTrees`, for the trees that the game has already loaded.
+	void UpdateTrees(const d2::TileApi& game) {
 		ForEachLoadedTree(game, [&](d2::Tile& tile, Tree& tree) {
 			if (*game.releaseTextures) (*game.releaseTextures)(&tile);  // a 3D renderer makes them again from the new pixels
 			if (HashOf(tile) != tree.now) return;                       // not what the plugin left there
 			memcpy(tile.blocks, tree.original.data(), tree.original.size());
-			if (const auto* colors = enabled ? ColorsFor(game, tile) : nullptr) CoverTile(tile, *colors);
+			if (const auto* colors = enabled && snowOnTrees ? ColorsFor(game, tile) : nullptr) CoverTile(tile, *colors);
 			tree.now = HashOf(tile);
 		});
 	}
 
-	static void Draw(const d2::DrawApi& draw, bool outdoors, uint32_t now) {
-		if (outdoors) DrawSnowfall(draw, now);
+	void Draw(const d2::DrawApi& draw, bool outdoors, uint32_t now) const {
+		if (!enabled) return;
+		if (outdoors && snowfall) DrawSnowfall(draw, now);
+		if (!screenEdges) return;
 		DrawSnowOnPanel(draw);
 		DrawGarland(draw, now);
 	}

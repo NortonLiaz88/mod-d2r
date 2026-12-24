@@ -121,7 +121,7 @@ static void TestDrawing(const char* file) {
 	int            automapOn = 1, scale = 10, automapX = 0, automapY = 0;
 	RECT           area = { -16, -16, 800, 600 };
 	const DrawApi  draw { DrawLabel, SetFont, TextWidth, DrawLine, UnitX, UnitY, CameraX, CameraY, &g_width, &g_height,
-        &automapOn, &scale, &automapX, &automapY, &area };
+        &automapOn, &scale, &automapX, &automapY, &area, nullptr, nullptr };
 	const Target   target { Target::Exit, 700, 300, 3, L"Cold Plains" };
 	for (int y = 200; y <= 400; y += 7) {
 		for (int x = 600; x <= 800; x += 7) {  // from every side, near and far
@@ -205,7 +205,7 @@ static void TestWalking(const char* file) {
 	SetPlayer(1050, 2050);
 	int           automapX = g_player.x / 10 - 400, automapY = g_player.y / 10 - 300;
 	const DrawApi draw { DrawLabel, SetFont, TextWidth, DrawLine, UnitX, UnitY, CameraX, CameraY, &g_width, &g_height,
-		&automapOn, &scale, &automapX, &automapY, &area };
+		&automapOn, &scale, &automapX, &automapY, &area, nullptr, nullptr };
 	std::fill(g_image.begin(), g_image.end(), 0);
 	const Target target { Target::Exit, 1150, 2050, 3, L"Cold Plains" };
 	DrawTarget(draw, nullptr, target, path);

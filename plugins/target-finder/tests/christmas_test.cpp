@@ -2,6 +2,7 @@
 #include "../src/christmas.h"
 
 #include <cstdio>
+#include <utility>
 #include <vector>
 
 using namespace d2;
@@ -37,16 +38,25 @@ static void TestDrawing(const char* file) {
 		for (const uint32_t now : { 0u, 12345u, 0x7FFFFFFFu, 0xFFFFFFFFu })
 			for (const int camera : { 0, -90000, 123456 }) {
 				g_cameraX = camera, g_cameraY = camera / 2 + 7;
-				ChristmasTheme::Draw(draw, true, now);
+				ChristmasTheme().Draw(draw, true, now);
 			}
 	}
 	g_lines = 0;
-	ChristmasTheme::Draw(draw, false, 1000);
+	ChristmasTheme().Draw(draw, false, 1000);
 	const int indoors = g_lines;
 	g_lines           = 0;
 	g_image.assign(g_image.size(), 0);
-	ChristmasTheme::Draw(draw, true, 1000);
+	ChristmasTheme().Draw(draw, true, 1000);
 	CHECK(g_lines > indoors + 100 && g_lines < 900);
+	const auto linesWith = [&](bool enabled, bool snowfall, bool screenEdges) {
+		ChristmasTheme theme;
+		theme.enabled = enabled, theme.snowfall = snowfall, theme.screenEdges = screenEdges;
+		const int before = g_lines;
+		theme.Draw(draw, true, 1000);
+		return std::exchange(g_lines, before) - before;
+	};
+	CHECK(linesWith(false, true, true) == 0 && linesWith(true, false, false) == 0);
+	CHECK(linesWith(true, false, true) == indoors && linesWith(true, true, false) == g_lines - indoors);
 	if (file) {
 		if (FILE* out = fopen(file, "wb")) {
 			fwrite(g_image.data(), 1, g_image.size(), out);
@@ -159,28 +169,33 @@ static void TestTiles() {
 		tile.orientation = TILE_TREE, tile.dataSize = sizeof(data), tile.blockCount = 2, tile.path = GROUND, tile.blocks = data.blocks;
 		const Data     bare = data;
 		ChristmasTheme other;
+		const auto     toggle = [&] { other.enabled = !other.enabled, other.UpdateTrees(loaded); };
 		other.OnTileLoaded(loaded, &tile);
 		const Data snowy = data;
 		CHECK(memcmp(&bare, &snowy, sizeof(data)) != 0);
-		other.Toggle(loaded);
+		toggle();
 		CHECK(!other.enabled && memcmp(&data, &bare, sizeof(data)) == 0);
-		other.Toggle(loaded);
+		toggle();
 		CHECK(other.enabled && memcmp(&data, &snowy, sizeof(data)) == 0);
+		other.snowOnTrees = false, other.UpdateTrees(loaded);
+		CHECK(memcmp(&data, &bare, sizeof(data)) == 0);
+		other.snowOnTrees = true, other.UpdateTrees(loaded);
+		CHECK(memcmp(&data, &snowy, sizeof(data)) == 0);
 		// The game put something else there, removed the pixels, or removed the file.
 		data.diamond[0] ^= 1;
 		const Data strange = data;
-		other.Toggle(loaded);
+		toggle();
 		CHECK(memcmp(&data, &strange, sizeof(data)) == 0);
 		tile.blocks = nullptr;
-		other.Toggle(loaded);
+		toggle();
 		first = nullptr;
-		other.Toggle(loaded);
+		toggle();
 		// A tree that the game loaded with the theme off.
 		first = &set, tile.blocks = data.blocks, data = bare;
 		CHECK(!other.enabled);
 		other.OnTileLoaded(loaded, &tile);
 		CHECK(memcmp(&data, &bare, sizeof(data)) == 0);
-		other.Toggle(loaded);
+		toggle();
 		CHECK(memcmp(&data, &snowy, sizeof(data)) == 0);
 	}
 	// A row that claims more pixels than the block has.

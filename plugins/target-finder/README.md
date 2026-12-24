@@ -6,10 +6,10 @@ It reveals the whole automap of the area where you are, with its exits, waypoint
 It also lets you pick a target in that area, or an important area of the act, and follow an arrow to it.
 It organizes your potions: it fills the belt, picks up the ones you need, and does not let you waste them.
 It also picks up gold, organizes the backpack, and says which items to wear, put in the cube, keep or sell.
-A Christmas theme brings snow, lights and Santa hats.
+A Christmas theme brings snow, lights and Santa hats. A menu inside the game turns each of these on or off.
 
 Revealing the map, the arrow, the routes to other areas, the way on foot, the potions, the gold, the backpack and the
-item hints work in the running game. The Santa hats work there too, also with a Glide wrapper (`-3dfx`). The marked points and the lights on the trees pass their tests with a fake game, but have
+item hints work in the running game. The Santa hats work there too, also with a Glide wrapper (`-3dfx`). The marked points, the lights on the trees and the menu pass their tests with a fake game, but have
 not been tested in a running game yet. The same goes for the icons of waypoints that the parchment map used to hide.
 
 ## Install
@@ -17,7 +17,7 @@ not been tested in a running game yet. The same goes for the icons of waypoints 
 1. Back up your saves (`Saved Games\Diablo II`). The game saves the revealed map with the character.
 2. Copy `version.dll` and `target-finder.ini` from `dist/target-finder/` to the folder of `Game.exe`.
    If that folder already has a `version.dll`, stop: it belongs to another mod.
-3. Start the game as usual. "Target Finder loaded." appears when you enter a game.
+3. Start the game as usual. "Target Finder loaded. F12 opens the menu." appears when you enter a game.
 
 To uninstall, delete both files.
 
@@ -25,6 +25,7 @@ To uninstall, delete both files.
 
 | Key | Action |
 | --- | --- |
+| F12 | Open or close the menu |
 | F11 | Reveal the automap of the current area |
 | F9 | Go to the next target of the current area |
 | Ctrl + F9 | Go to the next important area of the act, in the order of the story |
@@ -45,6 +46,15 @@ If the plugin finds no way, for example to a point in the water, the arrow and t
 On the way to another area, the arrow points at the exit that leads there and shows how many areas are left. It changes by itself in each new area. In the
 last area it points at the quest object or the boss, if the map places one. The way does not use waypoints or portals that
 open during the game, so Canyon of the Magi and the temple of Nihlathak are not reachable from their towns.
+
+### Menu
+
+F12 opens a menu over the game, with the tabs Map, Potions, Items, Christmas and Keys. Each change works at once, and the
+plugin saves it in `target-finder.ini`. The game goes on behind the menu, so open it in a safe place.
+
+Use the mouse, or the keyboard: Tab changes the tab, the arrows choose a row and change its value, Enter or Space presses it,
+and Esc closes the menu. A click on the menu does not move your character. Gray rows have no effect until you turn on the
+first row of their tab. In Keys, a key that already has another use here is skipped.
 
 ### Potions
 
@@ -109,11 +119,11 @@ candy cane. `hats=50` in the section `[christmas]` of `target-finder.ini` says h
 the dead have no hats.
 
 Ctrl + F10 turns the whole theme on or off at any moment, and the plugin saves your choice as `enabled=1` or `enabled=0` in
-the same section. The game says this when you enter it.
+the same section. The menu also turns the falling snow, the edges of the screen and the snow on trees on or off one by one.
 
 ### Settings
 
-`target-finder.ini` changes the keys, the columns and the number of potions, turns off the marks, or reveals each area when you enter it.
+The menu changes all of them. They are in `target-finder.ini`, which you can also edit while the game is closed.
 
 If something goes wrong, `target-finder.log`, in the same folder, says what happened.
 
@@ -121,8 +131,11 @@ If something goes wrong, `target-finder.log`, in the same folder, says what happ
 
 `Game.exe` loads `version.dll` from its own folder before the one in Windows. The plugin passes the original functions on to
 Windows, and changes no file of the game. In memory, it replaces the pointer to `PeekMessageA`, to run once in
-each turn of the main loop, two calls in the function that draws a frame, to draw the arrow under the game's panels and the
-item hints over them, and two calls made just before the game uses an item, to keep the potions that you do not need.
+each turn of the main loop, three calls in the function that draws a frame, to draw the arrow under the game's panels, and the
+item hints and the menu over them, and two calls made just before the game uses an item, to keep the potions that you do not need.
+
+The main loop looks at each message of Windows before it takes it. While the menu is open, the plugin removes the clicks and
+keys that are for the menu at that point, so the game never sees them.
 
 On the automap, the game keeps one floor icon for each place. The [parchment map](../../tools/automap) gives an icon to plain
 ground too, and that hid the waypoints, bridges and other floor icons on top of it. One changed call lets them take the place
