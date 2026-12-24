@@ -249,6 +249,8 @@ struct ItemApi {
 };
 
 #pragma pack(push, 1)
+struct TileSet;
+
 struct TileBlock {  // a part of the picture of a tile
 	int16_t  x, y;
 	uint8_t  unknown4[4];
@@ -270,6 +272,20 @@ struct Tile {
 };
 #pragma pack(pop)
 
+struct TileFile {
+	uint8_t unknown0[0x10C];
+	int32_t tileCount;
+	Tile*   tiles;
+};
+
+struct TileSet {  // a loaded DT1 file
+	uint8_t   unknown0[0x104];
+	TileFile* file;
+	uint32_t  unknown108;
+	TileSet*  next;
+};
+
+static_assert(offsetof(TileFile, tiles) == 0x110 && offsetof(TileSet, next) == 0x10C);
 static_assert(sizeof(TileBlock) == 0x14 && offsetof(TileBlock, format) == 8 && offsetof(TileBlock, data) == 0x10);
 static_assert(offsetof(Tile, orientation) == 0x14 && offsetof(Tile, dataSize) == 0x4C && offsetof(Tile, blocks) == 0x54 && sizeof(Tile) == 0x60);
 
@@ -284,30 +300,48 @@ struct TileApi {
 	int(__fastcall* openFile)(int, const char* path, void** file, int quiet);
 	void(__fastcall* readFile)(int, void* file, void* data, int size);
 	void(__fastcall* closeFile)(int, void* file);
+	TileSet** tileSets;  // the first of the loaded ones
 };
 
 struct Picture {  // one frame of an animation, ready to draw
 	uint32_t flags;
 	int32_t  width, height;
 	int32_t  x, y;  // from the point where it is drawn to its left side and its last row
-	uint32_t unknown14[3];
+	uint32_t unknown14;
+	void*    texture;  // null until a 3D renderer draws it
+	int32_t  size;     // of the data, in bytes
 	uint8_t  data[1];
 };
+
+#pragma pack(push, 1)
+struct PictureFile {  // an animation, like a loaded DC6 file
+	uint32_t version;
+	uint32_t flags, format, unknownC;
+	uint32_t directions, frames;
+	Picture* picture;  // the first one of directions * frames
+};
+#pragma pack(pop)
+
+constexpr uint32_t PICTURE_FILE_VERSION = 6;
 
 struct PictureRequest {  // the game fills it to draw one part of a unit
 	uint32_t frame;
 	uint8_t  unknown4;
 	uint8_t  component;
-	uint8_t  unknown6[0x36];
+	uint8_t  unknown6[0x16];
+	uint32_t componentCode, armorCode;
+	uint8_t  unknown24[0x10];
+	PictureFile* file;  // null for units, whose pictures the game finds by the codes
+	uint32_t unknown38;
 	Picture* picture;  // set while the game draws it
 	uint32_t direction;
 	uint32_t unknown44;
 };
 
 static_assert(offsetof(Picture, data) == 0x20 && offsetof(PictureRequest, component) == 5 && offsetof(PictureRequest, picture) == 0x3C);
-static_assert(sizeof(PictureRequest) == 0x48);
+static_assert(offsetof(PictureRequest, componentCode) == 0x1C && offsetof(PictureRequest, file) == 0x34 && sizeof(PictureRequest) == 0x48);
+static_assert(offsetof(Picture, texture) == 0x18 && offsetof(PictureFile, picture) == 0x18);
 
-constexpr int     DRAW_NORMAL = 5, DRAW_SELECTED = 7;  // other modes are for ghosts
 constexpr uint8_t COMPONENT_HEAD = 0, COMPONENT_BODY = 1, COMPONENT_RIGHT_HAND = 5, COMPONENT_LEFT_HAND = 6;
 
 struct QuestLog {
@@ -394,6 +428,11 @@ constexpr Check CHECKS[] = {
 	{ 0x057037, { 0xE8, 0x34, 0xC4, 0xFF, 0xFF, 0x39, 0x1D, 0xD0, 0x27, 0x7A, 0x00, 0x74 } },
 	{ 0x057E00, { 0xE8, 0xFB, 0xFC, 0xFF, 0xFF, 0x5B, 0x8B, 0xE5, 0x5D, 0xC2, 0x04, 0x00 } },
 	{ 0x0713EB, { 0xE8, 0x90, 0x50, 0x08, 0x00, 0x8B, 0x4D, 0xC0, 0x8B, 0x45, 0xD4, 0x0F } },
+	{ 0x071308, { 0xE8, 0x43, 0x51, 0x08, 0x00, 0xE9, 0xDE, 0x00, 0x00, 0x00, 0x8B, 0x4D } },
+	{ 0x07136C, { 0xE8, 0xDF, 0x50, 0x08, 0x00, 0xEB, 0x7D, 0x8B, 0x4D, 0x08, 0x8B, 0x55 } },
+	{ 0x0F6450, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x20, 0x8B, 0x4D, 0x1C, 0x8B, 0x55, 0x18 } },
+	{ 0x2001F0, { 0x55, 0x8B, 0xEC, 0x81, 0xEC, 0x24, 0x02, 0x00, 0x00, 0xA1, 0xE0, 0x9D } },
+	{ 0x2008D0, { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x08, 0x83, 0x7D, 0x08, 0x00, 0xA1, 0xB4 } },
 	{ 0x0F6480, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x1C, 0x8B, 0x4D, 0x18, 0x8B, 0x55, 0x14 } },
 	{ 0x1FDF37, { 0xE8, 0x84, 0xC5, 0x00, 0x00, 0xB8, 0x01, 0x00, 0x00, 0x00, 0x5E, 0x5D } },
 	{ 0x20A4C0, { 0x55, 0x8B, 0xEC, 0x8B, 0x4D, 0x08, 0x85, 0xC9, 0x75, 0x1F, 0x68, 0xC9 } },
@@ -414,6 +453,9 @@ constexpr uint32_t PANEL_DRAW_CALL_TARGET = 0x053470;
 constexpr uint32_t TILE_ICON_CALL         = 0x057E00;  // the call of addCell for the icon of a floor or wall tile
 constexpr uint32_t PART_DRAW_CALL         = 0x0713EB;  // the call that draws one part of a unit, with the unit in esi
 constexpr uint32_t PART_DRAW_CALL_TARGET  = 0x0F6480;
+constexpr uint32_t WORLD_PART_DRAW_CALLS[]     = { 0x071308, 0x07136C };  // the same, with the perspective of the 3D renderers
+constexpr uint32_t WORLD_PART_DRAW_CALL_TARGET = 0x0F6450;
+constexpr uint32_t GET_PICTURE            = 0x2001F0;  // puts the picture in the request, and returns 0 if there is none
 constexpr uint32_t PERSPECTIVE            = 0x32DA48;  // two numbers: the player wants it, and the renderer can do it
 constexpr uint32_t TILE_LOADED_CALL       = 0x1FDF37;  // the call of finishTile, after the game reads a tile
 // Two calls of isBusy, made just before the game uses an item. When it returns 1, the game does nothing.
@@ -516,6 +558,7 @@ inline auto LoadTileApi(uintptr_t base) -> TileApi {
 	at(api.openFile, 0x116E46);
 	at(api.readFile, 0x116F85);
 	at(api.closeFile, 0x116E84);
+	at(api.tileSets, 0x4ADBB4);
 	return api;
 }
 

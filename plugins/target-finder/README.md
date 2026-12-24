@@ -9,7 +9,7 @@ It also picks up gold, organizes the backpack, and says which items to wear, put
 A Christmas theme brings snow, lights and Santa hats.
 
 Revealing the map, the arrow, the routes to other areas, the way on foot, the potions, the gold, the backpack and the
-item hints work in the running game. The marked points and the Santa hats pass their tests with a fake game, but have
+item hints work in the running game. The marked points and the pictures of monsters with Santa hats pass their tests with a fake game, but have
 not been tested in a running game yet. The same goes for the icons of waypoints that the parchment map used to hide.
 
 ## Install
@@ -103,10 +103,10 @@ and snow lies on the bar at the bottom. The ground stays as it is.
 
 Half of the monsters and townspeople that look human wear a Santa hat, and some of them carry a weapon in the colors of a
 candy cane. `hats=50` in the section `[christmas]` of `target-finder.ini` says how many of 100 wear one. Animals, demons and
-the dead have no hats. With the perspective of the 3D renderers on, nobody has one.
+the dead have no hats.
 
-`enabled=0` in the same section turns the theme off. Ctrl + F10 turns it on or off during the
-game, but the game keeps the trees that it has already loaded until you restart it.
+Ctrl + F10 turns the whole theme on or off at any moment, and the plugin saves your choice as `enabled=1` or `enabled=0` in
+the same section. The game says this when you enter it. With a 3D renderer, the trees may change only in the next area.
 
 ### Settings
 
@@ -128,8 +128,9 @@ of the ground.
 The snow on the trees needs no files either. When the game loads the pixels of a tile, one more changed call covers the parts
 that stand out with the nearest light colors of the palette of that act.
 
-The game draws a monster in parts, such as the head, the body and the weapon. One more changed call looks for the head in the
-picture that the game has just drawn, and draws the hat there. So the hat follows the animation, and walls in front hide it.
+The game draws a monster in parts, such as the head, the body and the weapon. Three more changed calls give it another picture
+for the head: the plugin finds the head in the picture of the game, paints a hat on a copy, and packs it like a frame of a DC6
+file. It does this once for each frame, in memory. The game then draws it with its own light and walls.
 
 To move or pick up an item, it sends the same command as your click, so the game applies its own rules.
 

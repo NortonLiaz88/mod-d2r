@@ -2,7 +2,9 @@
 // Santa hats and candy cane weapons for some of the monsters and people that look human.
 #include "christmas.h"
 
+#include <array>
 #include <optional>
+#include <vector>
 
 namespace target_finder {
 
@@ -97,93 +99,163 @@ inline auto GetHatPlace(uint32_t row) -> HatPlace {
 	return None;
 }
 
+// A picture without the packing. EMPTY marks the pixels that show what is behind.
+struct Canvas {
+	static constexpr int16_t EMPTY    = -1;
+	static constexpr int     MAX_SIZE = 256;
+
+	int                  left = 0, top = 0, width = 0, height = 0;  // from the point where the game draws the picture
+	std::vector<int16_t> pixels;
+
+	Canvas(int left, int top, int width, int height)
+		: left(left), top(top), width(width), height(height), pixels(static_cast<size_t>(width) * height, EMPTY) {}
+	auto At(int x, int y) -> int16_t& { return pixels[static_cast<size_t>(y) * width + x]; }
+	auto At(int x, int y) const -> int16_t { return pixels[static_cast<size_t>(y) * width + x]; }
+};
+
+// From the bottom row up. A number below 128 comes before so many pixels, 128 ends a row, and the others skip pixels.
+inline auto Unpack(const d2::Picture& picture) -> std::optional<Canvas> {
+	if (picture.width < 3 || picture.height < 3 || picture.width > Canvas::MAX_SIZE || picture.height > Canvas::MAX_SIZE) return std::nullopt;
+	if (picture.flags & 1) return std::nullopt;  // the rows go the other way
+	Canvas      canvas(picture.x, picture.y - picture.height + 1, picture.width, picture.height);
+	const auto* data = picture.data;
+	for (int row = canvas.height - 1; row >= 0; --row, ++data) {
+		for (int x = 0; *data != 0x80;) {
+			const int  count = *data & 0x7F;
+			const bool skip  = *data++ & 0x80;
+			if (count == 0 || x + count > canvas.width) return std::nullopt;  // not what this function expects
+			if (!skip)
+				for (int k = 0; k < count; ++k) canvas.At(x + k, row) = *data++;
+			x += count;
+		}
+	}
+	return canvas;
+}
+
+inline auto Pack(const Canvas& canvas) -> std::vector<uint8_t> {
+	constexpr int        MOST = 127;
+	std::vector<uint8_t> bytes(offsetof(d2::Picture, data));
+	for (int row = canvas.height - 1; row >= 0; --row) {
+		int end = canvas.width;
+		while (end > 0 && canvas.At(end - 1, row) == Canvas::EMPTY) --end;
+		for (int x = 0; x < end;) {
+			const bool empty = canvas.At(x, row) == Canvas::EMPTY;
+			int        count = 0;
+			while (x + count < end && count < MOST && (canvas.At(x + count, row) == Canvas::EMPTY) == empty) ++count;
+			bytes.push_back(static_cast<uint8_t>(empty ? count | 0x80 : count));
+			for (int k = 0; !empty && k < count; ++k) bytes.push_back(static_cast<uint8_t>(canvas.At(x + k, row)));
+			x += count;
+		}
+		bytes.push_back(0x80);
+	}
+	auto& picture  = *reinterpret_cast<d2::Picture*>(bytes.data());
+	picture.width  = canvas.width;
+	picture.height = canvas.height;
+	picture.x      = canvas.left;
+	picture.y      = canvas.top + canvas.height - 1;
+	picture.size   = static_cast<int32_t>(bytes.size() - offsetof(d2::Picture, data));
+	return bytes;
+}
+
 struct HeadPlace {
 	int middle, top, width;  // in pixels from the point where the game draws the picture
 };
 
 // Finds the head in a picture: the first rows from the top that are wide enough.
-inline auto FindHead(const d2::Picture& picture, HatPlace place) -> std::optional<HeadPlace> {
-	constexpr int MAX_SIZE = 256, REACH = 14, ROWS = 6;
-	const int     width = picture.width, height = picture.height;
-	if (width < 3 || height < 3 || width > MAX_SIZE || height > MAX_SIZE || picture.flags & 1) return std::nullopt;  // bit 1: the rows go the other way
-
+inline auto FindHead(const Canvas& canvas, HatPlace place) -> std::optional<HeadPlace> {
+	constexpr int REACH = 14, ROWS = 6;
 	// In a whole body only the middle can be the head. The rest are raised arms.
-	const int left  = place == HatPlace::Body ? std::max(0, -picture.x - REACH) : 0;
-	const int right = place == HatPlace::Body ? std::min(width, -picture.x + REACH) : width;
+	const int left  = place == HatPlace::Body ? std::max(0, -canvas.left - REACH) : 0;
+	const int right = place == HatPlace::Body ? std::min(canvas.width, -canvas.left + REACH) : canvas.width;
 	struct Run {
 		int first = 0, last = 0;  // the last one is not included
 		auto Length() const -> int { return last - first; }
 	};
-	static Run longest[MAX_SIZE];
-	// From the bottom row up. A number below 128 comes before so many pixels, 128 ends a row, and the others skip pixels.
-	const auto* data = picture.data;
-	for (int row = height - 1; row >= 0; --row) {
-		Run current;
-		longest[row] = {};
-		const auto close = [&] {
-			const Run part { std::max(current.first, left), std::min(current.last, right) };
-			if (part.Length() > longest[row].Length()) longest[row] = part;
-		};
-		for (int x = 0; *data != 0x80;) {
-			const int count = *data & 0x7F;
-			if (count == 0 || x + count > width) return std::nullopt;  // not what this function expects
-			if (*data++ & 0x80) {
-				close();
-				x += count;
-				current = { x, x };
-			} else {
-				x += count, data += count;
-				current.last = x;
-			}
+	std::vector<Run> longest(canvas.height);
+	for (int row = 0; row < canvas.height; ++row)
+		for (int x = left; x < right; ++x) {
+			Run run { x, x };
+			while (x < right && canvas.At(x, row) != Canvas::EMPTY) run.last = ++x;
+			if (run.Length() > longest[row].Length()) longest[row] = run;
 		}
-		++data;
-		close();
-	}
 
 	int widest = 0;
-	for (int row = 0; row < std::min(height, 12); ++row) widest = std::max(widest, longest[row].Length());
+	for (int row = 0; row < std::min(canvas.height, 12); ++row) widest = std::max(widest, longest[row].Length());
 	const int least = place == HatPlace::Body ? 5 : std::max(3, widest * 2 / 5);  // horns and spikes are thinner
-	for (int row = 0; row + 2 < height; ++row) {
+	for (int row = 0; row + 2 < canvas.height; ++row) {
 		if (longest[row].Length() < least || longest[row + 2].Length() < least) continue;
 		int middles = 0, rows = 0, size = 0;
-		for (int k = row; k < std::min(height, row + ROWS); ++k) {
+		for (int k = row; k < std::min(canvas.height, row + ROWS); ++k) {
 			const auto& run = longest[k];
 			if (run.Length() < least || run.first >= longest[row].last || run.last <= longest[row].first) break;
 			middles += run.first + run.last, ++rows;
 			size = std::max(size, run.Length());
 		}
-		return HeadPlace { picture.x + middles / (2 * rows), picture.y - height + 1 + row, size };
+		return HeadPlace { canvas.left + middles / (2 * rows), canvas.top + row, size };
 	}
 	return std::nullopt;
 }
 
-// `light` goes from 0 to 255, like the light of the place.
-inline void DrawHat(const d2::DrawApi& draw, int middle, int top, int headWidth, bool toLeft, int light) {
-	// Colors of the palette that are the same in every act, from dark to light.
-	constexpr int RED[] = { 1, 44, 54, 62, 8, 10 }, SHADE[] = { 34, 1, 44, 49, 5, 8 }, WHITE[] = { 19, 195, 208, 30, 31, 255 };
-	const int     level = std::clamp(light * 6 / 256, 0, 5);
-	const auto    row   = [&](int x1, int x2, int y, int color) {  // the pixel x2 is not included
-		x1 = std::max(x1, 0), x2 = std::min(x2, *draw.screenWidth - 1);
-		if (x1 < x2 && y >= 0 && y < *draw.screenHeight - PANEL_HEIGHT) draw.line(x1, y, x2, y, color, 0xFF);
+constexpr int HAT_SHADES = 6;  // of each color, from dark to light
+
+// The numbers of the colors in the hat: first the shades of red, then the shades of white.
+using HatColors = std::array<uint8_t, HAT_SHADES * 2>;
+
+// Paints a hat on a head, as part of the picture. `side` is -1 or 1, where the tip falls. `width` is the width of the head.
+inline auto PaintHat(const Canvas& original, const HeadPlace& head, int width, int side, const HatColors& colors) -> std::optional<Canvas> {
+	const double size = std::clamp(width + 2, 9, 17), half = size / 2, high = size * 0.95;
+	const int    reach  = static_cast<int>(size * 1.2) + 2;
+	const int    left   = std::min(original.left, head.middle - reach), top = std::min(original.top, head.top - reach);
+	const int    right  = std::max(original.left + original.width, head.middle + reach);
+	const int    bottom = std::max(original.top + original.height, head.top + 6);
+	if (right - left > Canvas::MAX_SIZE || bottom - top > Canvas::MAX_SIZE) return std::nullopt;
+
+	Canvas canvas(left, top, right - left, bottom - top);
+	for (int y = 0; y < original.height; ++y)
+		for (int x = 0; x < original.width; ++x) canvas.At(original.left - left + x, original.top - top + y) = original.At(x, y);
+
+	const auto shade = [&](bool white, double light) { return colors[(white ? HAT_SHADES : 0) + std::clamp(static_cast<int>(light * HAT_SHADES), 0, HAT_SHADES - 1)]; };
+	// The cloth is a row of circles that get smaller along a curve, up from the head and down again at the tip.
+	struct Point { double x, y, radius; };
+	const auto cloth = [&](double part) {
+		return Point { part * part * size * 0.72, -1 - high * (1.75 * part - 1.15 * part * part), (half - 0.6) * std::pow(1 - part, 0.75) + 0.7 };
 	};
-	const int width = std::clamp(headWidth + 2, 8, 16), height = width * 3 / 4, side = toLeft ? -1 : 1;
-	const int left = middle - width / 2, bottom = top + 1;
-	for (int k = 0; k < height; ++k) {  // from the band up, narrower and more to the side
-		const double part  = static_cast<double>(k) / height;
-		const int    half  = std::max(1, static_cast<int>(std::lround((width / 2.0 - 1) * (1 - part))));
-		const int    shift = static_cast<int>(std::lround(part * part * width * 0.45)) * side;
-		const int    y     = bottom - 2 - k;
-		row(middle + shift - half, middle + shift + half, y, RED[level]);
-		row(middle + shift + (toLeft ? half - 1 : -half), middle + shift + (toLeft ? half : 1 - half), y, SHADE[level]);
-	}
-	for (int k = 0; k < 3; ++k) row(left + (k != 1 ? 1 : 0), left + width - (k != 1 ? 1 : 0), bottom - 1 + k, WHITE[k == 2 ? std::max(level - 1, 0) : level]);
-	const int ball = middle + static_cast<int>(std::lround(width * 0.55)) * side, size = width >= 12 ? 4 : 3;
-	for (int k = 0; k < size; ++k) {
-		const bool edge = size == 4 && (k == 0 || k == size - 1);
-		row(ball - size / 2 + edge, ball - size / 2 + size - edge, bottom - 1 - height + k, WHITE[level]);
-	}
+	const auto  tip = cloth(1);
+	const Point ball { tip.x + 0.8, tip.y + 1, size * 0.13 + 0.7 };
+	for (int py = 0; py < canvas.height; ++py)
+		for (int px = 0; px < canvas.width; ++px) {
+			const double x = (px + left - head.middle + 0.5) * side, y = py + top - head.top + 0.5;
+			auto&        pixel = canvas.At(px, py);
+			// The light comes from the upper left side of the screen.
+			const auto light = [&](const Point& point) { return 0.62 - 0.30 * (x - point.x) * side / point.radius - 0.24 * (y - point.y) / point.radius; };
+			if (std::hypot(x - ball.x, y - ball.y) <= ball.radius) {
+				pixel = shade(true, light(ball) + 0.15);
+				continue;
+			}
+			// The band follows the round front of the head.
+			const double across = x / (half + 0.4);
+			if (std::abs(across) < 1) {
+				const double middle = 0.4 + 1.5 * std::sqrt(1 - across * across), thick = size * 0.13 + 0.35;
+				if (std::abs(y - middle) <= thick) {
+					pixel = shade(true, 0.78 - 0.22 * across * side - 0.28 * (y - middle) / thick - ((px + py) % 3 == 0 ? 0.12 : 0));
+					continue;
+				}
+			}
+			if (y > 0.5) continue;
+			double best = 1, bestLight = 0;
+			for (double part = 0; part <= 1; part += 0.04) {
+				const auto   point    = cloth(part);
+				const double distance = std::hypot(x - point.x, y - point.y) / point.radius;
+				if (distance > best) continue;
+				best      = distance;
+				bestLight = light(point) - (part > 0.45 && part < 0.6 ? 0.14 : 0) - (y > -size * 0.2 ? 0.12 : 0);  // a fold, and the shadow over the band
+			}
+			if (best < 1) pixel = shade(false, bestLight);
+		}
+	return canvas;
 }
 
+// Makes pictures of monsters with a Santa hat, and gives them to the game in the place of its own.
 class ChristmasMonsters {
 public:
 	int part = 50;  // how many of 100 wear a hat
@@ -192,11 +264,10 @@ public:
 	void Prepare(const d2::TileApi& game) {
 		if (m_tried) return;
 		m_tried = true;
-		uint8_t palette[768];
-		if (!ReadPalette(game, "ACT1", palette)) return;
+		if (!ReadPalette(game, "ACT1", m_palette)) return;
 		constexpr uint8_t STRIPES[] = { 44, 8, 31, 10, 255, 10, 255, 10 };  // dark red, then red and white in turns
 		for (int i = 1; i < 256; ++i) {
-			const int light = (30 * palette[i * 3 + 2] + 59 * palette[i * 3 + 1] + 11 * palette[i * 3]) / 100;
+			const int light = (30 * m_palette[i * 3 + 2] + 59 * m_palette[i * 3 + 1] + 11 * m_palette[i * 3]) / 100;
 			m_candy[i]      = STRIPES[std::min(light / 18, 7)];
 		}
 		m_ready = true;
@@ -205,26 +276,107 @@ public:
 	// The game draws one part of a unit. Returns the colors for it, or null to keep them.
 	auto ColorsFor(const d2::Unit* unit, const d2::PictureRequest& request) const -> const uint8_t* {
 		const bool weapon = request.component == d2::COMPONENT_RIGHT_HAND || request.component == d2::COMPONENT_LEFT_HAND;
-		return m_ready && weapon && WearsHat(unit) && Scatter(unit->id + 1000) % 2 == 0 ? m_candy : nullptr;
+		return weapon && WearsHat(unit) && Scatter(unit->id + 1000) % 2 == 0 ? m_candy : nullptr;
 	}
 
-	// The game has drawn that part at x, y. Returns true if the unit got a hat.
-	auto AfterDrawing(const d2::DrawApi& draw, const d2::Unit* unit, const d2::PictureRequest& request, int x, int y, uint32_t light) const -> bool {
-		if (!request.picture || !WearsHat(unit)) return false;
+	// Returns an animation file whose only picture is the requested one with a hat, or null if this part gets no hat.
+	// `getPicture` returns the picture of the game. The game keeps textures of the pictures, so they are never deleted.
+	template <typename GetPicture>
+	auto PictureFor(const d2::Unit* unit, const d2::PictureRequest& request, const uint8_t* colors, GetPicture getPicture) -> d2::PictureFile* {
+		if (request.file || !WearsHat(unit)) return nullptr;
 		const auto place = GetHatPlace(unit->row);
-		if (request.component != (place == HatPlace::Head ? d2::COMPONENT_HEAD : d2::COMPONENT_BODY)) return false;
-		const auto head = FindHead(*request.picture, place);
-		if (head) DrawHat(draw, x + head->middle, y + head->top, head->width, Scatter(unit->id) >> 16 & 1, light & 0xFF);
-		return head.has_value();
+		if (request.component != (place == HatPlace::Head ? d2::COMPONENT_HEAD : d2::COMPONENT_BODY)) return nullptr;
+
+		const int side = GetSide(request.direction, unit->id);
+		Key       key {};
+		memcpy(key.data(), &request, REQUEST_WORDS * sizeof(uint32_t));
+		key[REQUEST_WORDS]     = request.direction;
+		key[REQUEST_WORDS + 1] = static_cast<uint32_t>(side);
+		key[REQUEST_WORDS + 2] = colors ? static_cast<uint32_t>(Hash(colors, 256)) : 0;
+		if (const auto known = m_known.find(key); known != m_known.end()) return known->second;
+
+		const auto* picture = getPicture();
+		if (!picture) return nullptr;  // not loaded yet
+		if (m_known.size() >= MAX_KNOWN) m_known.clear();
+		return m_known[key] = Make(*picture, { unit->row, request.componentCode, request.armorCode }, place, side, colors);
 	}
 
 private:
+	static constexpr size_t REQUEST_WORDS = offsetof(d2::PictureRequest, file) / sizeof(uint32_t);
+	static constexpr size_t MAX_KNOWN = 50000, MAX_BYTES = 48 << 20;
+	using Key = std::array<uint32_t, REQUEST_WORDS + 3>;
+
 	bool    m_tried = false, m_ready = false;
-	uint8_t m_candy[256] {};
+	uint8_t m_palette[768] {}, m_candy[256] {};
+
+	std::map<Key, d2::PictureFile*>          m_known;
+	std::map<uint64_t, std::vector<uint8_t>> m_files;   // by the hash of the picture
+	std::map<std::array<uint32_t, 3>, int>   m_widths;  // of the heads, so that a hat keeps its size while the monster moves
+	size_t                                   m_bytes = 0;
+
+	static auto Hash(const uint8_t* bytes, size_t size) -> uint64_t {
+		uint64_t hash = 0xCBF29CE484222325;
+		for (size_t i = 0; i < size; ++i) hash = (hash ^ bytes[i]) * 0x100000001B3;
+		return hash;
+	}
 
 	auto WearsHat(const d2::Unit* unit) const -> bool {
-		return unit && unit->type == d2::UNIT_MONSTER && unit->mode != d2::MONSTER_DYING && unit->mode != d2::MONSTER_DEAD
+		return m_ready && unit && unit->type == d2::UNIT_MONSTER && unit->mode != d2::MONSTER_DYING && unit->mode != d2::MONSTER_DEAD
 			&& static_cast<int>(Scatter(unit->id) % 100) < part && GetHatPlace(unit->row) != HatPlace::None;
+	}
+
+	// The tip falls behind the monster. The direction goes from 0 to 63: 0 is down, 16 left, 32 up and 48 right.
+	static auto GetSide(uint32_t direction, uint32_t id) -> int {
+		const uint32_t eighth = (direction + 4) / 8 % 8;
+		if (eighth % 4 == 0) return Scatter(id) >> 16 & 1 ? 1 : -1;
+		return eighth < 4 ? 1 : -1;
+	}
+
+	// The game changes the colors of some monsters. Finds the numbers that become red and white after that.
+	auto GetHatColors(const uint8_t* colors) const -> HatColors {
+		constexpr uint8_t WANTED[] = { 1, 44, 54, 62, 8, 10, 19, 195, 208, 30, 31, 255 };
+		HatColors         result {};
+		for (size_t i = 0; i < result.size(); ++i) {
+			result[i] = WANTED[i];
+			int nearest = INT_MAX;
+			for (int k = 1; colors && k < 256; ++k) {
+				if (colors[k] >= 225 && colors[k] != 255) continue;  // not the same in every act
+				int distance = 0;
+				for (int channel = 0; channel < 3; ++channel) {
+					const int difference = m_palette[colors[k] * 3 + channel] - m_palette[WANTED[i] * 3 + channel];
+					distance += difference * difference;
+				}
+				if (distance < nearest) nearest = distance, result[i] = static_cast<uint8_t>(k);
+			}
+		}
+		return result;
+	}
+
+	auto Make(const d2::Picture& picture, const std::array<uint32_t, 3>& look, HatPlace place, int side, const uint8_t* colors) -> d2::PictureFile* {
+		const auto canvas = Unpack(picture);
+		const auto head   = canvas ? FindHead(*canvas, place) : std::nullopt;
+		if (!head) return nullptr;
+		auto width = m_widths.find(look);
+		if (width == m_widths.end()) {
+			if (m_bytes >= MAX_BYTES) return nullptr;  // new kinds of monsters get no hats, instead of hats that come and go
+			width = m_widths.emplace(look, head->width).first;
+		}
+		const auto painted = PaintHat(*canvas, *head, width->second, side, GetHatColors(colors));
+		if (!painted) return nullptr;
+
+		const auto packed        = Pack(*painted);
+		const auto [found, isNew] = m_files.try_emplace(Hash(packed.data(), packed.size()));
+		auto& bytes               = found->second;
+		if (isNew) {
+			bytes.resize(sizeof(d2::PictureFile) + packed.size());
+			auto& file     = *reinterpret_cast<d2::PictureFile*>(bytes.data());
+			file.version   = d2::PICTURE_FILE_VERSION;
+			file.directions = file.frames = 1;
+			file.picture   = reinterpret_cast<d2::Picture*>(bytes.data() + sizeof(d2::PictureFile));
+			memcpy(file.picture, packed.data(), packed.size());
+			m_bytes += bytes.size();
+		}
+		return reinterpret_cast<d2::PictureFile*>(bytes.data());
 	}
 };
 

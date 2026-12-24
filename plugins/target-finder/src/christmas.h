@@ -9,6 +9,7 @@
 #include <cstring>
 #include <map>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace target_finder {
@@ -246,12 +247,31 @@ public:
 
 	// Call it after the game loads the pixels of a tile.
 	void OnTileLoaded(const d2::TileApi& game, d2::Tile* tile) {
-		if (!enabled || !tile) return;
-		const auto name = TileSetName(tile->path);
-		if (!IsOutdoorTileSet(name)) return;
-		const bool plant = IsPlantTileSet(name) && tile->orientation != d2::TILE_FLOOR && tile->orientation != d2::TILE_SHADOW;
-		if (!plant && tile->orientation != d2::TILE_TREE && tile->orientation != d2::TILE_ROOF) return;
-		if (const auto* colors = GetColors(game, PaletteName(name))) CoverTile(*tile, *colors);
+		if (!tile) return;
+		Forget(tile);
+		const auto* colors = ColorsFor(game, *tile);
+		if (!colors || !tile->blocks || tile->dataSize <= 0) return;
+		const auto* start = reinterpret_cast<const uint8_t*>(tile->blocks);
+		const auto  size  = static_cast<size_t>(tile->dataSize);
+		if (m_bytes + size > MAX_BYTES) ForgetUnloaded(game);
+		Tree* tree = nullptr;  // without room for a copy, the tree changes when the game loads it again
+		if (m_bytes + size <= MAX_BYTES) {
+			tree = &(m_trees[tile] = { tile->blocks, { start, start + size }, 0 });
+			m_bytes += size;
+		}
+		if (enabled) CoverTile(*tile, *colors);
+		if (tree) tree->now = HashOf(*tile);
+	}
+
+	// Turns the theme on or off, also for the trees that the game has already loaded.
+	void Toggle(const d2::TileApi& game) {
+		enabled = !enabled;
+		ForEachLoadedTree(game, [&](d2::Tile& tile, Tree& tree) {
+			if (HashOf(tile) != tree.now) return;  // not what the plugin left there
+			memcpy(tile.blocks, tree.original.data(), tree.original.size());
+			if (const auto* colors = enabled ? ColorsFor(game, tile) : nullptr) CoverTile(tile, *colors);
+			tree.now = HashOf(tile);
+		});
 	}
 
 	static void Draw(const d2::DrawApi& draw, bool outdoors, uint32_t now) {
@@ -266,6 +286,59 @@ private:
 		SnowColors colors {};
 	};
 	std::map<std::string, Entry> m_colors;  // by palette
+
+	struct Tree {
+		const d2::TileBlock* blocks;
+		std::vector<uint8_t> original;  // the blocks and their pixels without snow
+		size_t               now;       // the hash of what the plugin left there
+	};
+	static constexpr size_t MAX_BYTES = 32 << 20;
+	std::map<const d2::Tile*, Tree> m_trees;
+	size_t                          m_bytes = 0;  // of the copies
+
+	void Forget(const d2::Tile* tile) {
+		const auto tree = m_trees.find(tile);
+		if (tree == m_trees.end()) return;
+		m_bytes -= tree->second.original.size();
+		m_trees.erase(tree);
+	}
+
+	// The game deletes tiles without telling, so this only uses the ones in its own lists.
+	template <typename Function>
+	void ForEachLoadedTree(const d2::TileApi& game, Function function) {
+		for (auto* set = *game.tileSets; set; set = set->next) {
+			if (!set->file) continue;
+			for (int i = 0; i < set->file->tileCount; ++i) {
+				auto&      tile = set->file->tiles[i];
+				const auto tree = m_trees.find(&tile);
+				if (tree != m_trees.end() && tile.blocks && tile.blocks == tree->second.blocks && static_cast<size_t>(tile.dataSize) == tree->second.original.size()) function(tile, tree->second);
+			}
+		}
+	}
+
+	void ForgetUnloaded(const d2::TileApi& game) {
+		std::map<const d2::Tile*, Tree> loaded;
+		size_t                          bytes = 0;
+		ForEachLoadedTree(game, [&](d2::Tile& tile, Tree& tree) {
+			bytes += tree.original.size();
+			loaded[&tile] = std::move(tree);
+		});
+		m_trees = std::move(loaded);
+		m_bytes = bytes;
+	}
+
+	static auto HashOf(const d2::Tile& tile) -> size_t {
+		return std::hash<std::string_view> {}({ reinterpret_cast<const char*>(tile.blocks), static_cast<size_t>(tile.dataSize) });
+	}
+
+	// Returns null for the tiles that never have snow.
+	auto ColorsFor(const d2::TileApi& game, const d2::Tile& tile) -> const SnowColors* {
+		const auto name = TileSetName(tile.path);
+		if (!IsOutdoorTileSet(name)) return nullptr;
+		const bool plant = IsPlantTileSet(name) && tile.orientation != d2::TILE_FLOOR && tile.orientation != d2::TILE_SHADOW;
+		if (!plant && tile.orientation != d2::TILE_TREE && tile.orientation != d2::TILE_ROOF) return nullptr;
+		return GetColors(game, PaletteName(name));
+	}
 
 	// Reads the palette of the act from the files of the game.
 	auto GetColors(const d2::TileApi& game, const std::string& palette) -> const SnowColors* {

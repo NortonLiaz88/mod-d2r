@@ -85,7 +85,7 @@ static void TestTiles() {
 	for (int i = 0; i < 256; ++i) g_palette[i * 3] = g_palette[i * 3 + 1] = g_palette[i * 3 + 2] = static_cast<uint8_t>(i);
 	const auto set = [](int color, uint8_t red, uint8_t green, uint8_t blue) { g_palette[color * 3] = blue, g_palette[color * 3 + 1] = green, g_palette[color * 3 + 2] = red; };
 	set(DARK, 14, 20, 8), set(GREEN, 40, 60, 20), set(BLUE, 10, 30, 90);
-	const TileApi game { nullptr, OpenFile, ReadFileData, CloseFile };
+	const TileApi game { nullptr, OpenFile, ReadFileData, CloseFile, nullptr };
 
 	// One diamond of grass, and one block with rows: skip 3 and draw 2, end, skip 0 and draw 1, end.
 	struct Data {
@@ -145,6 +145,41 @@ static void TestTiles() {
 	CHECK(unchanged([&](ChristmasTheme&) { data.blocks[1].x = 30000; }));  // too large
 	CHECK(unchanged([&](ChristmasTheme&) { g_hasFile = false; }));
 	g_hasFile = true;
+	// Turning the theme off and on changes the trees that are already there.
+	{
+		TileFile file {};
+		TileSet  set {}, *first = &set;
+		file.tileCount = 1, file.tiles = &tile, set.file = &file;
+		TileApi loaded = game;
+		loaded.tileSets = &first;
+		fill();
+		tile.orientation = TILE_TREE, tile.dataSize = sizeof(data), tile.blockCount = 2, tile.path = GROUND, tile.blocks = data.blocks;
+		const Data     bare = data;
+		ChristmasTheme other;
+		other.OnTileLoaded(loaded, &tile);
+		const Data snowy = data;
+		CHECK(memcmp(&bare, &snowy, sizeof(data)) != 0);
+		other.Toggle(loaded);
+		CHECK(!other.enabled && memcmp(&data, &bare, sizeof(data)) == 0);
+		other.Toggle(loaded);
+		CHECK(other.enabled && memcmp(&data, &snowy, sizeof(data)) == 0);
+		// The game put something else there, removed the pixels, or removed the file.
+		data.diamond[0] ^= 1;
+		const Data strange = data;
+		other.Toggle(loaded);
+		CHECK(memcmp(&data, &strange, sizeof(data)) == 0);
+		tile.blocks = nullptr;
+		other.Toggle(loaded);
+		first = nullptr;
+		other.Toggle(loaded);
+		// A tree that the game loaded with the theme off.
+		first = &set, tile.blocks = data.blocks, data = bare;
+		CHECK(!other.enabled);
+		other.OnTileLoaded(loaded, &tile);
+		CHECK(memcmp(&data, &bare, sizeof(data)) == 0);
+		other.Toggle(loaded);
+		CHECK(memcmp(&data, &snowy, sizeof(data)) == 0);
+	}
 	// A row that claims more pixels than the block has.
 	fill();
 	data.rows[12] = GREEN, data.rows[10] = 200, data.blocks[1].size = 12;

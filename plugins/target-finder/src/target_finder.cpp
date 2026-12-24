@@ -293,20 +293,42 @@ void __stdcall OnTileLoaded(d2::Tile* tile) {
 	g_christmas.OnTileLoaded(g_tileGame, tile);
 }
 
-// Game.exe calls this to draw one part of a unit, such as its head. The register esi holds the unit.
-void __stdcall DrawPart(const d2::Unit* unit, d2::PictureRequest* request, int x, int y, uint32_t light, int mode, const uint8_t* colors) {
-	const bool festive = g_christmas.enabled && (mode == d2::DRAW_NORMAL || mode == d2::DRAW_SELECTED);
-	if (festive)
-		if (const auto* candy = g_monsters.ColorsFor(unit, *request)) colors = candy;
-	const auto draw = reinterpret_cast<int(__stdcall*)(d2::PictureRequest*, int, int, uint32_t, int, const uint8_t*)>(g_base + d2::PART_DRAW_CALL_TARGET);
-	if (draw(request, x, y, light, mode, colors) && festive && g_monsters.AfterDrawing(g_draw, unit, *request, x, y, light) && !g_hatDrawn) {
+// Dresses one part of a unit for Christmas while `draw` runs. It may change the colors.
+template <typename Draw>
+void DrawFestive(const d2::Unit* unit, d2::PictureRequest* request, const uint8_t* colors, Draw draw) {
+	if (!g_christmas.enabled) return draw(colors);
+	if (const auto* candy = g_monsters.ColorsFor(unit, *request)) return draw(candy);
+	const auto getPicture = reinterpret_cast<int(__stdcall*)(d2::PictureRequest*, int, int)>(g_base + d2::GET_PICTURE);
+	auto*      file       = g_monsters.PictureFor(unit, *request, colors, [&] { return getPicture(request, 0, 1) ? request->picture : nullptr; });
+	if (!file) return draw(colors);
+	if (!g_hatDrawn) {
 		g_hatDrawn = true;
-		Log("first hat: monster %u at %d, %d, light 0x%08X", unit->row, x, y, light);
+		Log("first hat: monster %u, picture of %d x %d", unit->row, file->picture->width, file->picture->height);
 	}
+	// With a file in the request, the game takes the picture from there.
+	const auto frame = request->frame, direction = request->direction;
+	request->file  = file;
+	request->frame = request->direction = 0;
+	draw(colors);
+	request->file      = nullptr;
+	request->frame     = frame;
+	request->direction = direction;
 }
 
+// Game.exe calls these to draw one part of a unit, such as its head. The register esi holds the unit.
+void __stdcall DrawPart(const d2::Unit* unit, d2::PictureRequest* request, int x, int y, uint32_t light, int mode, const uint8_t* colors) {
+	const auto draw = reinterpret_cast<int(__stdcall*)(d2::PictureRequest*, int, int, uint32_t, int, const uint8_t*)>(g_base + d2::PART_DRAW_CALL_TARGET);
+	DrawFestive(unit, request, colors, [&](const uint8_t* used) { draw(request, x, y, light, mode, used); });
+}
+void __stdcall DrawWorldPart(const d2::Unit* unit, d2::PictureRequest* request, int x, int y, uint32_t light, int mode, int screenMode, const uint8_t* colors) {
+	const auto draw = reinterpret_cast<int(__stdcall*)(d2::PictureRequest*, int, int, uint32_t, int, int, const uint8_t*)>(g_base + d2::WORLD_PART_DRAW_CALL_TARGET);
+	DrawFestive(unit, request, colors, [&](const uint8_t* used) { draw(request, x, y, light, mode, screenMode, used); });
+}
 __attribute__((naked)) void OnDrawPart() {
 	asm("popl %%eax\n\tpushl %%esi\n\tpushl %%eax\n\tjmp %P0" : : "i"(DrawPart));
+}
+__attribute__((naked)) void OnDrawWorldPart() {
+	asm("popl %%eax\n\tpushl %%esi\n\tpushl %%eax\n\tjmp %P0" : : "i"(DrawWorldPart));
 }
 
 // Game.exe calls this to add the icon of a floor or wall tile to the automap.
@@ -342,11 +364,13 @@ void OnDrawPanels() {
 	reinterpret_cast<void (*)()>(g_base + d2::PANEL_DRAW_CALL_TARGET)();
 }
 
+auto SettingsPath() -> std::wstring { return std::wstring(g_folder) + L"target-finder.ini"; }
+
 void ToggleChristmas() {
-	g_christmas.enabled = !g_christmas.enabled;
-	// The game keeps the tiles that it has loaded.
-	g_game.print(g_christmas.enabled ? L"Christmas theme on. Snow covers the trees that you see from now on."
-									 : L"Christmas theme off. The trees change back when you restart the game.", COLOR_GREEN);
+	g_christmas.Toggle(g_tileGame);
+	const auto path = SettingsPath();
+	if (!WritePrivateProfileStringW(L"christmas", L"enabled", g_christmas.enabled ? L"1" : L"0", path.c_str())) Log("could not save the choice of the theme: error %lu", GetLastError());
+	g_game.print(g_christmas.enabled ? L"Christmas theme on." : L"Christmas theme off.", COLOR_GREEN);
 }
 
 void ToggleHints() {
@@ -394,11 +418,12 @@ void OnMainLoop() {
 	if (g_christmas.enabled) g_monsters.Prepare(g_tileGame);
 	if (!g_greeted) {
 		g_greeted = true;
-		// With the perspective of the 3D renderers, the game draws monsters in another way, and they get no hats.
 		const bool perspective = *reinterpret_cast<uint32_t*>(g_base + d2::PERSPECTIVE) != 0 && *reinterpret_cast<uint32_t*>(g_base + d2::PERSPECTIVE + 4) != 0;
 		Log("in game (mode %u, perspective %d)", *g_game.mode, perspective);
 		g_game.print(L"Target Finder loaded.", COLOR_GREEN);
-		if (g_christmas.enabled) g_game.print(L"Merry Christmas!", COLOR_RED);
+		wchar_t text[80];
+		swprintf(text, std::size(text), L"%lsCtrl + F%d turns the Christmas theme %ls.", g_christmas.enabled ? L"Merry Christmas! " : L"", g_hintKey.code - VK_F1 + 1, g_christmas.enabled ? L"off" : L"on");
+		g_game.print(text, COLOR_RED);
 	}
 	DWORD process = 0;
 	GetWindowThreadProcessId(GetForegroundWindow(), &process);
@@ -471,8 +496,8 @@ auto ReadKey(const wchar_t* path, const wchar_t* section, int fallback) -> int {
 }
 
 void ReadSettings() {
-	wchar_t path[MAX_PATH + 32];
-	swprintf(path, MAX_PATH + 32, L"%lstarget-finder.ini", g_folder);
+	const auto  file = SettingsPath();
+	const auto* path = file.c_str();
 	g_revealKey.code = ReadKey(path, L"reveal", VK_F11);
 	g_targetKey.code = ReadKey(path, L"target", VK_F9);
 	g_hintKey.code   = ReadKey(path, L"hints", VK_F10);
@@ -559,7 +584,8 @@ void Start(HMODULE self) {
 	g_tileGame    = d2::LoadTileApi(g_base);
 	if (!PatchCall(d2::USE_FROM_BELT_CALL, OnUseFromBelt) || !PatchCall(d2::USE_FROM_BACKPACK_CALL, reinterpret_cast<void (*)()>(OnUseFromBackpack))
 		|| !PatchCall(d2::TILE_LOADED_CALL, reinterpret_cast<void (*)()>(OnTileLoaded)) || !PatchCall(d2::TILE_ICON_CALL, reinterpret_cast<void (*)()>(OnTileIcon))
-		|| !PatchCall(d2::PART_DRAW_CALL, OnDrawPart) || !PatchCall(d2::PANEL_DRAW_CALL, OnDrawPanels) || !PatchCall(d2::DRAW_CALL, OnDraw) || !Patch(d2::PEEK_MESSAGE_IMPORT, &OnPeekMessage)) {
+		|| !PatchCall(d2::PART_DRAW_CALL, OnDrawPart) || !PatchCall(d2::WORLD_PART_DRAW_CALLS[0], OnDrawWorldPart) || !PatchCall(d2::WORLD_PART_DRAW_CALLS[1], OnDrawWorldPart)
+		|| !PatchCall(d2::PANEL_DRAW_CALL, OnDrawPanels) || !PatchCall(d2::DRAW_CALL, OnDraw) || !Patch(d2::PEEK_MESSAGE_IMPORT, &OnPeekMessage)) {
 		Log("off: could not change the game in memory");
 		return;
 	}
