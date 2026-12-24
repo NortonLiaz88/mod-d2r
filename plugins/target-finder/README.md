@@ -5,8 +5,8 @@ A plugin for the original Diablo II: Lord of Destruction, version 1.14d, in sing
 It reveals the whole automap of the area where you are, with its exits, waypoint, chests and quest objects.
 It also lets you pick a target in that area, or an important area of the act, and follow an arrow to it.
 
-Revealing the map and the arrow to a target work in the running game. The routes to other areas also start there. The way
-on foot and the marked points pass their tests with a fake game, but have not been tested in a running game yet.
+Revealing the map, the arrow, the routes to other areas and the way on foot work in the running game. The marked points
+pass their tests with a fake game, but have not been tested in a running game yet.
 
 ## Install
 
