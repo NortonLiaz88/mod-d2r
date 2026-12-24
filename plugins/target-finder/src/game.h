@@ -250,7 +250,8 @@ struct ItemApi {
 
 #pragma pack(push, 1)
 struct TileBlock {  // a part of the picture of a tile
-	uint8_t  unknown0[8];
+	int16_t  x, y;
+	uint8_t  unknown4[4];
 	uint16_t format;
 	uint16_t size;  // of the data, in bytes
 	uint8_t  unknownC[4];
@@ -258,7 +259,9 @@ struct TileBlock {  // a part of the picture of a tile
 };
 
 struct Tile {
-	uint8_t     unknown0[0x14];
+	uint8_t     unknown0[6];
+	uint16_t    material;  // what it is made of
+	uint8_t     unknown8[0xC];
 	int32_t     orientation;  // what kind of tile it is
 	uint8_t     unknown18[0x34];
 	int32_t     dataSize;  // of the blocks and their data together
@@ -270,9 +273,10 @@ struct Tile {
 #pragma pack(pop)
 
 static_assert(sizeof(TileBlock) == 0x14 && offsetof(TileBlock, format) == 8 && offsetof(TileBlock, data) == 0x10);
-static_assert(offsetof(Tile, orientation) == 0x14 && offsetof(Tile, dataSize) == 0x4C && offsetof(Tile, blocks) == 0x54 && sizeof(Tile) == 0x60);
+static_assert(offsetof(Tile, material) == 6 && offsetof(Tile, orientation) == 0x14 && offsetof(Tile, dataSize) == 0x4C && offsetof(Tile, blocks) == 0x54 && sizeof(Tile) == 0x60);
 
 constexpr int32_t  TILE_FLOOR = 0, TILE_TREE = 14, TILE_ROOF = 15;  // Tile::orientation
+constexpr uint16_t MATERIAL_WATER = 2, MATERIAL_LAVA = 0x100;       // bits of Tile::material
 constexpr uint16_t TILE_BLOCK_DIAMOND = 1;                          // TileBlock::format of a floor
 constexpr size_t   MAX_TILE_PATH      = 260;
 constexpr size_t   LEVEL_INSIDE_FIELD = 8;  // the IsInside column of a loaded levels.txt row, one byte

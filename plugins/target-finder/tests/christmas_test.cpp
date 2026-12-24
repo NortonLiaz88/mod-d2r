@@ -81,13 +81,13 @@ static void __fastcall CloseFile(int, void*) { ++g_closed; }
 static auto Light(int color) -> double { return 0.3 * g_palette[color * 3 + 2] + 0.59 * g_palette[color * 3 + 1] + 0.11 * g_palette[color * 3]; }
 
 static void TestTiles() {
-	constexpr int GREEN = 40, BLUE = 41, BRIGHT = 42;
+	constexpr int DARK = 40, GREEN = 41, BLUE = 42;
 	for (int i = 0; i < 256; ++i) g_palette[i * 3] = g_palette[i * 3 + 1] = g_palette[i * 3 + 2] = static_cast<uint8_t>(i);
 	const auto set = [](int color, uint8_t red, uint8_t green, uint8_t blue) { g_palette[color * 3] = blue, g_palette[color * 3 + 1] = green, g_palette[color * 3 + 2] = red; };
-	set(GREEN, 20, 60, 10), set(BLUE, 10, 30, 90), set(BRIGHT, 120, 160, 60);
+	set(DARK, 14, 20, 8), set(GREEN, 40, 60, 20), set(BLUE, 10, 30, 90);
 	const TileApi game { nullptr, OpenFile, ReadFileData, CloseFile };
 
-	// One diamond, and one block with rows: skip 3 and draw 2, end, skip 0 and draw 1, end.
+	// One diamond of grass, and one block with rows: skip 3 and draw 2, end, skip 0 and draw 1, end.
 	struct Data {
 		TileBlock blocks[2];
 		uint8_t   diamond[256];
@@ -95,33 +95,38 @@ static void TestTiles() {
 	} data {};
 	const auto fill = [&] {
 		data           = {};
-		data.blocks[0] = { {}, TILE_BLOCK_DIAMOND, 256, {}, data.diamond };
-		data.blocks[1] = { {}, 0x2005, 13, {}, data.rows };
-		std::fill(std::begin(data.diamond), std::end(data.diamond), static_cast<uint8_t>(GREEN));
-		data.diamond[7] = BLUE, data.diamond[8] = 0;
-		constexpr uint8_t ROWS[] = { 3, 2, GREEN, BRIGHT, 0, 0, 0, 1, GREEN, 0, 0, 0, 0 };
+		data.blocks[0] = { 64, 0, {}, TILE_BLOCK_DIAMOND, 256, {}, data.diamond };
+		data.blocks[1] = { 64, 0, {}, 0x2005, 13, {}, data.rows };
+		for (int i = 0; i < 256; ++i) data.diamond[i] = Scatter(i + 1) % 2 ? GREEN : DARK;
+		data.diamond[100] = BLUE, data.diamond[101] = 0;
+		constexpr uint8_t ROWS[] = { 3, 2, GREEN, DARK, 0, 0, 0, 1, GREEN, 0, 0, 0, 0 };
 		memcpy(data.rows, ROWS, sizeof(ROWS));
 	};
 	Tile tile {};
 	tile.dataSize = sizeof(data), tile.blockCount = 2, tile.blocks = data.blocks, tile.path = "DATA\\GLOBAL\\TILES\\Act1/Town/Floor.dt1";
 
 	ChristmasTheme theme;
-	fill();
-	theme.OnTileLoaded(game, &tile);
-	CHECK(Light(data.diamond[0]) > 150 && data.diamond[7] == BLUE && data.diamond[8] == 0);
-	CHECK(data.rows[0] == 3 && data.rows[1] == 2 && Light(data.rows[2]) > 150 && Light(data.rows[3]) > Light(data.rows[2]) && data.rows[4] == 0 && data.rows[7] == 1 && Light(data.rows[8]) > 150);
+	const auto measure = [&] {  // the change of the mean light
+		fill();
+		const Data before = data;
+		theme.OnTileLoaded(game, &tile);
+		double change = 0;
+		for (int i = 0; i < 256; ++i) change += Light(data.diamond[i]) - Light(before.diamond[i]);
+		CHECK(data.diamond[100] == BLUE && data.diamond[101] == 0);
+		for (const int i : { 0, 1, 4, 5, 6, 7, 9, 10, 11, 12 }) CHECK(data.rows[i] == before.rows[i]);  // the numbers between the pixels
+		return change / 256;
+	};
+	const double ground = measure();
+	CHECK(ground > 15 && ground < 130);
 	theme.OnTileLoaded(game, &tile);
 	CHECK(g_opened == 1 && g_closed == 1);
-
-	// Only the light parts of a tree.
-	fill();
 	tile.orientation = TILE_TREE;
-	theme.OnTileLoaded(game, &tile);
-	CHECK(data.rows[2] == GREEN && Light(data.rows[3]) > Light(BRIGHT) + 30);
+	const double trees = measure();
+	CHECK(trees > 1 && trees < ground);  // only the light parts of a tree
 
 	const auto unchanged = [&](auto change) {
 		fill();
-		tile.orientation = TILE_FLOOR, tile.dataSize = sizeof(data), tile.blockCount = 2, tile.path = "DATA\\GLOBAL\\TILES\\Act1/Town/Floor.dt1", tile.blocks = data.blocks;
+		tile.orientation = TILE_FLOOR, tile.material = 0, tile.dataSize = sizeof(data), tile.blockCount = 2, tile.path = "DATA\\GLOBAL\\TILES\\Act1/Town/Floor.dt1", tile.blocks = data.blocks;
 		ChristmasTheme other;
 		change(other);
 		const Data before = data;
@@ -131,11 +136,14 @@ static void TestTiles() {
 	CHECK(!unchanged([](ChristmasTheme&) {}));
 	CHECK(unchanged([](ChristmasTheme& other) { other.enabled = false; }));
 	CHECK(unchanged([&](ChristmasTheme&) { tile.orientation = 1; }));  // a wall
+	CHECK(unchanged([&](ChristmasTheme&) { tile.material = MATERIAL_LAVA; }));
+	CHECK(unchanged([&](ChristmasTheme&) { std::fill(std::begin(data.diamond), std::end(data.diamond), static_cast<uint8_t>(DARK)), data.blocks[1].size = 0; }));  // still water that is not blue
 	CHECK(unchanged([&](ChristmasTheme&) { tile.path = "DATA\\GLOBAL\\TILES\\Act1/Crypt/Floor.dt1"; }));
 	CHECK(unchanged([&](ChristmasTheme&) { tile.dataSize = 20; }));
 	CHECK(unchanged([&](ChristmasTheme&) { tile.blockCount = 0; }));
 	CHECK(unchanged([&](ChristmasTheme&) { tile.blocks = nullptr; }));
 	CHECK(unchanged([&](ChristmasTheme&) { data.blocks[0].size = 5000, data.blocks[1].data = nullptr; }));
+	CHECK(unchanged([&](ChristmasTheme&) { data.blocks[1].x = 30000; }));  // too large
 	CHECK(unchanged([&](ChristmasTheme&) { g_hasFile = false; }));
 	g_hasFile = true;
 	// A row that claims more pixels than the block has.
@@ -145,9 +153,44 @@ static void TestTiles() {
 	CHECK(data.rows[12] == GREEN);
 }
 
+// The snow must go on from one floor tile to the next. A step to the next tile is 80 pixels to the side and 40 down.
+static void TestDrifts() {
+	const SnowDrifts drifts;
+	double           edges = 0, inside = 0;
+	for (int x = 2; x < 78; x += 2) {
+		// The upper left side of a tile, from (0, 40) to (80, 0), touches the lower right side of its neighbor.
+		const int y = 40 - x / 2;
+		edges       = std::max(edges, std::abs(drifts.At(x, y, 0x1234) - drifts.At(x + 80, y + 40, 0xFEDC)));
+		inside      = std::max(inside, std::abs(drifts.At(80, 20 + x / 2, 0) - drifts.At(80, 20 + x / 2, 0xFFFF)));
+	}
+	CHECK(edges < 0.02 && inside > 0.3);
+}
+
+static void TestSpeed() {
+	static struct {
+		TileBlock blocks[25];
+		uint8_t   pixels[25][256];
+	} data;
+	uint8_t palette[768];
+	for (int i = 0; i < 768; ++i) palette[i] = static_cast<uint8_t>(i / 3);
+	const auto colors = MakeSnowColors(palette);
+	for (int i = 0; i < 25; ++i) {
+		data.blocks[i] = { static_cast<int16_t>((i % 5 - i / 5) * 16 + 64), static_cast<int16_t>((i % 5 + i / 5) * 8), {}, TILE_BLOCK_DIAMOND, 256, {}, data.pixels[i] };
+		for (int k = 0; k < 256; ++k) data.pixels[i][k] = static_cast<uint8_t>(Scatter(i * 256 + k) % 60);
+	}
+	Tile tile {};
+	tile.dataSize = sizeof(data), tile.blockCount = 25, tile.blocks = data.blocks;
+	CoverTile(tile, colors);
+	const auto start = GetTickCount();
+	for (int i = 0; i < 200; ++i) CoverTile(tile, colors);
+	printf("christmas: %.2f ms for a floor tile\n", (GetTickCount() - start) / 200.0);
+}
+
 int main(int count, char** arguments) {
 	TestNames();
 	TestTiles();
+	TestDrifts();
+	TestSpeed();
 	TestDrawing(count > 1 ? arguments[1] : nullptr);
 	puts(g_failures == 0 ? "christmas: all tests passed" : "christmas: tests failed");
 	return g_failures != 0;

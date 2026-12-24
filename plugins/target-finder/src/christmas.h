@@ -4,10 +4,12 @@
 
 #include <algorithm>
 #include <cctype>
+#include <climits>
 #include <cmath>
 #include <cstring>
 #include <map>
 #include <string>
+#include <vector>
 
 namespace target_finder {
 
@@ -109,14 +111,17 @@ inline auto PaletteName(const std::string& tileSet) -> std::string {
 	return tileSet.size() > 3 && tileSet.starts_with("act") && tileSet[3] >= '1' && tileSet[3] <= '4' ? std::string("ACT") + tileSet[3] : "";
 }
 
+constexpr int SNOW_LEVELS = 9;
+
 struct SnowColors {
-	uint8_t ground[256];  // the new palette color for each one: everything but water turns to snow
-	uint8_t trees[256];   // only the light parts do
+	uint8_t covered[SNOW_LEVELS][256];  // the new palette color for each amount of snow and each color
+	uint8_t light[256];                 // how light each color is
+	bool    water[256];
 };
 
 // The palette holds blue, green and red for each color.
 inline auto MakeSnowColors(const uint8_t (&palette)[768]) -> SnowColors {
-	SnowColors colors;
+	SnowColors colors {};
 	const auto nearest = [&](double red, double green, double blue) {
 		int    best = 1;
 		double least = 1e9;
@@ -126,45 +131,140 @@ inline auto MakeSnowColors(const uint8_t (&palette)[768]) -> SnowColors {
 		}
 		return static_cast<uint8_t>(best);
 	};
-	colors.ground[0] = colors.trees[0] = 0;
 	for (int i = 1; i < 256; ++i) {
 		const double blue = palette[i * 3], green = palette[i * 3 + 1], red = palette[i * 3 + 2];
-		colors.ground[i] = colors.trees[i] = static_cast<uint8_t>(i);
-		if (blue > red * 1.35 + 8 && blue >= green) continue;  // water
 		const double light = 0.3 * red + 0.59 * green + 0.11 * blue;
-		const double snow  = std::min(245.0, 135 + light * 1.4);
-		const auto   mix   = [&](double part) {
-			return nearest(red + (snow * 0.92 - red) * part, green + (snow * 0.96 - green) * part, blue + (snow - blue) * part);
-		};
-		colors.ground[i] = mix(0.9);
-		if (const double part = std::clamp((light - 50) / 50, 0.0, 0.9); part > 0) colors.trees[i] = mix(part);
+		colors.light[i]    = static_cast<uint8_t>(light);
+		colors.water[i]    = blue > red * 1.35 + 8 && blue >= green;
+		for (int level = 0; level < SNOW_LEVELS; ++level) {
+			const double amount = static_cast<double>(level) / (SNOW_LEVELS - 1), part = 0.88 * amount;
+			const double white = std::min(250.0, 180 + light * 1.3);  // the light and dark parts of the ground still show
+			// Thin snow is blue like a shadow, and thick snow is white.
+			const auto mix = [&](double color, double thin, double thick) { return color + (thin + (thick - thin) * amount - color) * part; };
+			colors.covered[level][i] = level == 0 || colors.water[i] ? static_cast<uint8_t>(i) : nearest(mix(red, 95, white - 14), mix(green, 108, white - 8), mix(blue, 130, white));
+		}
 	}
 	return colors;
 }
 
-// Changes the pixels of a tile that the game has just loaded.
-inline void CoverTile(d2::Tile& tile, const SnowColors& colors) {
-	const bool ground = tile.orientation == d2::TILE_FLOOR || tile.orientation == d2::TILE_ROOF;
-	if (!ground && tile.orientation != d2::TILE_TREE) return;
-	const auto* map   = ground ? colors.ground : colors.trees;
-	auto*       start = reinterpret_cast<uint8_t*>(tile.blocks);
+// Calls the function with the place and the address of each pixel of a tile.
+template <typename Function>
+void ForEachPixel(const d2::Tile& tile, Function function) {
+	auto* start = reinterpret_cast<uint8_t*>(tile.blocks);
 	if (!start || tile.blockCount <= 0 || tile.dataSize <= 0 || static_cast<size_t>(tile.blockCount) * sizeof(d2::TileBlock) > static_cast<size_t>(tile.dataSize)) return;
 	const auto* end = start + tile.dataSize;
 	for (int i = 0; i < tile.blockCount; ++i) {
 		const auto& block = tile.blocks[i];
 		auto*       data  = block.data;
 		if (data < start || data > end || block.size > end - data) continue;
-		if (block.format == d2::TILE_BLOCK_DIAMOND) {  // only the pixels, one after the other
-			for (int k = 0; k < block.size; ++k) data[k] = map[data[k]];
+		if (block.format == d2::TILE_BLOCK_DIAMOND) {  // only the pixels: 15 rows of 4, 8, up to 32 and back to 4
+			for (int row = 0, at = 0; row < 15; ++row) {
+				const int half = 2 * (row < 8 ? row + 1 : 15 - row);
+				for (int x = 16 - half; x < 16 + half && at < block.size; ++x, ++at) function(block.x + x, block.y + row, data[at]);
+			}
 			continue;
 		}
 		// Pairs of numbers, how many pixels to skip and to draw, then the pixels to draw. A pair of zeros ends a row.
-		for (int at = 0; at + 2 <= block.size;) {
-			const int count = data[at + 1];
+		for (int at = 0, x = 0, y = 0; at + 2 <= block.size;) {
+			const int skip = data[at], count = data[at + 1];
 			at += 2;
-			for (int k = 0; k < count && at < block.size; ++k, ++at) data[at] = map[data[at]];
+			if (skip == 0 && count == 0) {
+				x = 0, ++y;
+				continue;
+			}
+			x += skip;
+			for (int k = 0; k < count && at < block.size; ++k, ++at, ++x) function(block.x + x, block.y + y, data[at]);
 		}
 	}
+}
+
+// Sums over rectangles of a picture, in constant time.
+class AreaSums {
+public:
+	AreaSums(int width, int height) : m_width(width), m_height(height), m_sums(static_cast<size_t>(width + 1) * (height + 1)) {}
+	void Add(int x, int y, uint32_t value) { m_sums[Index(x + 1, y + 1)] += value; }
+	void Finish() {
+		for (int y = 1; y <= m_height; ++y)
+			for (int x = 1; x <= m_width; ++x) m_sums[Index(x, y)] += m_sums[Index(x - 1, y)] + m_sums[Index(x, y - 1)] - m_sums[Index(x - 1, y - 1)];
+	}
+	auto Around(int x, int y, int radius) const -> double {
+		const int left = std::max(0, x - radius), right = std::min(m_width, x + radius + 1), top = std::max(0, y - radius), bottom = std::min(m_height, y + radius + 1);
+		return static_cast<double>(m_sums[Index(right, bottom)] - m_sums[Index(left, bottom)] - m_sums[Index(right, top)] + m_sums[Index(left, top)]);
+	}
+
+private:
+	int                   m_width, m_height;
+	std::vector<uint32_t> m_sums;  // they may overflow, but the difference in Around is still right
+	auto Index(int x, int y) const -> size_t { return static_cast<size_t>(y) * (m_width + 1) + x; }
+};
+
+// How deep the snow is on each pixel of a floor tile, from 0 to 1. The pattern goes on in the next tile, so no edge shows.
+// Away from the edges, each tile differs a little from the others.
+class SnowDrifts {
+public:
+	SnowDrifts() {
+		for (int y = 0; y < HEIGHT; ++y)
+			for (int x = 0; x < WIDTH; ++x) {
+				const double u = TURN * (static_cast<double>(x) / WIDTH + static_cast<double>(y) / HEIGHT);  // along the two sides of the tile
+				const double v = TURN * (static_cast<double>(y) / HEIGHT - static_cast<double>(x) / WIDTH);
+				m_common[y][x] = static_cast<float>(std::sin(u + 1.3 * std::sin(v + 0.7)) * 0.6 + std::sin(v + 1.1 * std::sin(2 * u + 2.1)) * 0.6
+					+ 0.8 * std::sin(2 * u - v + 4.0) + 0.7 * std::sin(3 * v + u + 1.0) + 0.5 * std::sin(3 * u + 2 * v));
+				const double middle = std::pow(std::cos(u / 2) * std::cos(v / 2), 2);  // 0 at the edges
+				m_middle[y][x]      = static_cast<float>(middle);
+				m_across[y][x]      = static_cast<float>(middle * std::sin(u + v / 2));
+			}
+	}
+	auto At(int x, int y, uint32_t random) const -> double {
+		x = Remainder(x, WIDTH), y = Remainder(y, HEIGHT);
+		const double first = (random & 0xFF) / 127.5 - 1, second = (random >> 8 & 0xFF) / 127.5 - 1;
+		return std::clamp(0.5 + 0.34 * (m_common[y][x] + 2.4 * first * m_middle[y][x] + 3 * second * m_across[y][x]), 0.0, 1.0);
+	}
+
+private:
+	static constexpr int    WIDTH = 160, HEIGHT = 80;
+	static constexpr double TURN = 6.283185307179586;
+	float                   m_common[HEIGHT][WIDTH], m_middle[HEIGHT][WIDTH], m_across[HEIGHT][WIDTH];
+};
+
+// Snow lies on the parts of a tile that stand out from what is around them, such as blades of grass and the edges of planks
+// and stones. The gaps between them keep their colors, and so does what is smooth, such as water.
+inline void CoverTile(d2::Tile& tile, const SnowColors& colors) {
+	constexpr int RADIUS = 5, MAX_SIZE = 2048;
+	const bool    tree   = tile.orientation == d2::TILE_TREE;
+	if (!tree && tile.orientation != d2::TILE_FLOOR && tile.orientation != d2::TILE_ROOF) return;
+	if (tile.material & d2::MATERIAL_LAVA) return;
+	int left = INT_MAX, top = INT_MAX, right = INT_MIN, bottom = INT_MIN;
+	ForEachPixel(tile, [&](int x, int y, uint8_t) { left = std::min(left, x), right = std::max(right, x + 1), top = std::min(top, y), bottom = std::max(bottom, y + 1); });
+	if (left >= right || right - left > MAX_SIZE || bottom - top > MAX_SIZE) return;
+
+	AreaSums count(right - left, bottom - top), sum = count, squares = count;
+	ForEachPixel(tile, [&](int x, int y, uint8_t color) {
+		const int light = colors.light[color];
+		count.Add(x - left, y - top, 1), sum.Add(x - left, y - top, light), squares.Add(x - left, y - top, light * light);
+	});
+	count.Finish(), sum.Finish(), squares.Finish();
+
+	const auto mean = [&](int x, int y, int radius) { return sum.Around(x, y, radius) / count.Around(x, y, radius); };
+	const auto roughness = [&](int x, int y, int radius) {
+		const double average = mean(x, y, radius);
+		return std::sqrt(std::max(0.0, squares.Around(x, y, radius) / count.Around(x, y, radius) - average * average));
+	};
+	const double smooth = tile.material & d2::MATERIAL_WATER ? 2.0 : 1.0;  // water has small waves
+	static const SnowDrifts drifts;
+	uint32_t seed = 0;
+	ForEachPixel(tile, [&](int, int, uint8_t color) { seed = seed * 31 + color; });
+	seed = Scatter(seed);
+	ForEachPixel(tile, [&](int x, int y, uint8_t& color) {
+		const double drift = drifts.At(x, y, seed);
+		x -= left, y -= top;
+		const double wide   = roughness(x, y, RADIUS), detail = std::min(wide, 1.5 * roughness(x, y, 2));  // the narrow one finds the edge of the water
+		const double height = std::clamp((mean(x, y, 1) - mean(x, y, RADIUS)) / (wide * 0.6 + 1), -2.0, 2.0);
+		// Trees, and things with strong lines such as bridges and paved ground, keep more of their color.
+		const double plain  = 1 - 0.5 * std::clamp((wide - 5) / 6, 0.0, 1.0);
+		const double depth  = tree ? 0.4 * height - 0.05 : (0.1 + 0.66 * drift) * plain + 0.14 * height;
+		const double amount = std::clamp(depth, 0.0, 1.0) * std::clamp((detail - smooth) / 2, 0.0, 1.0);
+		color = colors.covered[std::lround(amount * (SNOW_LEVELS - 1))][color];
+	});
 }
 
 class ChristmasTheme {

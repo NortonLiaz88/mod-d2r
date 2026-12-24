@@ -9,7 +9,7 @@ It also picks up gold, organizes the backpack, and says which items to wear, put
 A Christmas theme covers the outdoor areas with snow.
 
 Revealing the map, the arrow, the routes to other areas, the way on foot, the potions, the gold, the backpack and the
-item hints work in the running game. The marked points and the Christmas theme pass their tests with a fake game, but have
+item hints work in the running game. The marked points and the new snow on the ground pass their tests with a fake game, but have
 not been tested in a running game yet. The same goes for the icons of waypoints that the parchment map used to hide.
 
 ## Install
@@ -98,8 +98,9 @@ It compares a weapon only with one of the same kind. Potions, scrolls, keys and 
 
 ### Christmas theme
 
-Snow falls in the outdoor areas and covers their ground, roofs and trees. A string of lights hangs at the top of the screen,
-and snow lies on the bar at the bottom. Water, walls, caves and dungeons stay as they are.
+Snow falls in the outdoor areas and lies in drifts on their ground, roofs and trees. Between the drifts, the ground keeps its
+colors, and bridges and paved ground get less snow. A string of lights hangs at the top of the screen, and snow lies on the
+bar at the bottom. Water, walls, caves and dungeons stay as they are.
 
 `enabled=0` in the section `[christmas]` of `target-finder.ini` turns the theme off. Ctrl + F10 turns it on or off during the
 game, but the game keeps the ground that it has already loaded until you restart it.
@@ -121,8 +122,8 @@ On the automap, the game keeps one floor icon for each place. The [parchment map
 ground too, and that hid the waypoints, bridges and other floor icons on top of it. One changed call lets them take the place
 of the ground.
 
-The snow on the ground needs no files either. When the game loads the pixels of a tile, one more changed call gives them the
-nearest light colors of the palette of that act.
+The snow on the ground needs no files either. When the game loads the pixels of a tile, one more changed call covers the
+parts that stand out with the nearest light colors of the palette of that act. What is smooth, such as water, stays as it is.
 
 To move or pick up an item, it sends the same command as your click, so the game applies its own rules.
 
