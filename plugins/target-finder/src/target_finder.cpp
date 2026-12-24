@@ -21,6 +21,7 @@
 #include "tree_lights.h"
 
 #include <array>
+#include <atomic>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
@@ -659,10 +660,48 @@ void ToggleCube() {
 	g_game.print(g_cubeWanted == g_cubeOn ? L"The cube stays as it is." : L"Close Diablo and open it again to change the cube.", COLOR_GREEN);
 }
 
+// The game looks for a recipe with only the items in the gold squares first, and then with everything, like the original one.
+// The game that runs behind the screen calls this, in its own turn.
+target_finder::Ingredients g_ingredients;
+bool                       g_onlyIngredients = false, g_recipeFound = false;
+std::atomic<bool>          g_noRecipe        = false;  // the main loop tells the player
+uintptr_t                  g_transmute = 0, g_makeRecipe = 0;
+
+void __stdcall StartTransmute(const d2::Unit* player) {
+	g_onlyIngredients = *g_game.mode <= d2::LAST_OFFLINE_MODE && g_ingredients.Read(player ? player->inventory : nullptr);
+	g_recipeFound     = false;
+}
+
+auto __stdcall TryEverything() -> int { return std::exchange(g_onlyIngredients, false) && !g_recipeFound; }
+
+void __stdcall EndTransmute() {
+	if (!g_recipeFound) g_noRecipe = true;
+}
+
+auto __stdcall OnCubePage(d2::Unit* item) -> uint32_t {
+	const uint8_t page = g_itemGame.getPage(item);
+	return page == d2::CUBE_PAGE && g_onlyIngredients && !g_ingredients.Contains(item) ? d2::NO_PAGE : page;
+}
+
+void (__stdcall* g_startTransmute)(const d2::Unit*) = StartTransmute;
+int (__stdcall* g_tryEverything)()                 = TryEverything;
+void (__stdcall* g_endTransmute)()                  = EndTransmute;
+
+// The player is in esi, and the function keeps esi, edi and ebx.
+__attribute__((naked)) void OnTransmute() {
+	asm("pushl %%esi\n\tcall *%0\n\tpushl 4(%%esp)\n\tcall *%3\n\tcall *%1\n\ttestl %%eax, %%eax\n\tjz 1f\n\tpushl 4(%%esp)\n\tcall *%3\n1:\tcall *%2\n\tret $4"
+		: : "m"(g_startTransmute), "m"(g_tryEverything), "m"(g_endTransmute), "m"(g_transmute));
+}
+
+__attribute__((naked)) void OnRecipe() {
+	asm("movb $1, %0\n\tjmp *%1" : : "m"(g_recipeFound), "m"(g_makeRecipe));
+}
+
 // Remembers who has items in the new places, and says when the file of the character is almost full.
 void WatchCube(d2::Unit* player) {
 	constexpr DWORD INTERVAL = 1000, WARNING_INTERVAL = 120000;
 	const auto      now      = GetTickCount();
+	if (g_noRecipe.exchange(false)) g_game.print(L"No recipe. Put only the ingredients in the gold squares of the cube.", COLOR_RED);
 	if (!g_cubeOn || now - g_cubeTime < INTERVAL || !player->inventory || !player->name || *g_game.mode > d2::LAST_OFFLINE_MODE) return;
 	g_cubeTime = now;
 	const std::string  name(player->name, strnlen(player->name, 16));
@@ -691,6 +730,13 @@ void FinishChanges() {
 	g_canSaveStamina = IsUnchanged(d2::STAMINA_CHECK) && PatchCall(d2::STAMINA_CALL, reinterpret_cast<void (*)()>(OnStamina));
 	if (!g_canSaveStamina) Log("stamina: another mod changed the game there");
 	if (g_cubeOn && !(IsUnchanged(d2::CUBE_PANEL_CHECK) && PatchCall(d2::CUBE_PANEL_CALL, reinterpret_cast<void (*)()>(OnCubePanel)))) Log("cube: another mod changed the panel");
+	if (!g_cubeOn) return;
+	if (!std::all_of(std::begin(d2::TRANSMUTE_CHECKS), std::end(d2::TRANSMUTE_CHECKS), IsUnchanged)) return Log("cube: another mod changed how it works, so it uses everything in it");
+	g_transmute  = g_base + d2::TRANSMUTE_CALL_TARGET;
+	g_makeRecipe = g_base + d2::RECIPE_CALL_TARGET;
+	bool changed = PatchCall(d2::RECIPE_CALL, OnRecipe);
+	for (const auto call : d2::CUBE_PAGE_CALLS) changed = changed && PatchCall(call, reinterpret_cast<void (*)()>(OnCubePage));
+	if (!changed || !PatchCall(d2::TRANSMUTE_CALL, OnTransmute)) Log("cube: could not change how it works");
 }
 
 void OnMainLoop() {
@@ -909,6 +955,7 @@ void BuildMenu() {
 				}),
 				toggle(L"Larger Horadric Cube", [] { return g_cubeWanted; }, ToggleCube),
 				note(L"10 x 7 squares, after you open Diablo again"),
+				note(L"It uses only what is in the gold squares"),
 				note(L"Turn it off before you remove this mod"),
 			} },
 		{ L"Loot", target_finder::ICON_TAB_LOOT,

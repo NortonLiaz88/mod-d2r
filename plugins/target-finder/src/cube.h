@@ -3,6 +3,7 @@
 #include "hats.h"
 #include "hints.h"
 
+#include <set>
 #include <string>
 
 namespace target_finder {
@@ -43,6 +44,29 @@ inline auto UsesNewPlaces(const d2::Inventory* inventory) -> bool {
 			if ((x >= OLD_CUBE_COLUMNS || y >= OLD_CUBE_ROWS) && grid.items[y * grid.width + x]) return true;
 	return false;
 }
+
+// The gold squares, where the original cube was, are for the ingredients. The other squares only keep things.
+// Finds out which items are completely inside of them. The game asks for each item when somebody uses the cube.
+class Ingredients {
+public:
+	// Returns true if there is anything outside, which the original game would count as an ingredient too.
+	auto Read(const d2::Inventory* inventory) -> bool {
+		m_inside.clear();
+		std::set<const d2::Unit*> outside;
+		if (!inventory || !inventory->grids || inventory->gridCount <= d2::CUBE_GRID) return false;
+		const auto& grid = inventory->grids[d2::CUBE_GRID];
+		if (!grid.items) return false;
+		for (int y = 0; y < grid.height; ++y)
+			for (int x = 0; x < grid.width; ++x)
+				if (const auto* item = grid.items[y * grid.width + x]) (x < OLD_CUBE_COLUMNS && y < OLD_CUBE_ROWS ? m_inside : outside).insert(item);
+		for (const auto* item : outside) m_inside.erase(item);
+		return !outside.empty();
+	}
+	auto Contains(const d2::Unit* item) const -> bool { return m_inside.contains(item); }
+
+private:
+	std::set<const d2::Unit*> m_inside;
+};
 
 // The characters with items in the new places, as names with commas between them.
 inline auto HasName(const std::wstring& names, const std::wstring& name) -> bool { return (L"," + names + L",").find(L"," + name + L",") != std::wstring::npos; }
@@ -115,7 +139,7 @@ public:
 
 	static auto ColorAt(int x, int y) -> uint8_t {
 		constexpr uint8_t STONE[] = { 184, 187, 189, 191, 193 };  // dark browns that are the same in all acts
-		constexpr uint8_t BLACK = 172, LINE = 183, LIGHT = 201, SHADE = 182, SQUARE_LIGHT = 175;
+		constexpr uint8_t BLACK = 172, LINE = 183, LIGHT = 201, SHADE = 182, SQUARE_LIGHT = 175, GOLD = 108;
 		const int         edge  = std::min({ x, y, WIDTH - 1 - x, HEIGHT - 1 - y });
 		if (edge < FRAME) {
 			const bool lit = x == edge || y == edge;  // the light comes from the upper left
@@ -126,6 +150,9 @@ public:
 			return STONE[(noise ^ noise >> 13) % std::size(STONE)];
 		}
 		const int column = (x - FRAME) % SQUARE, row = (y - FRAME) % SQUARE;
+		// A gold line around the squares for the ingredients.
+		constexpr int RIGHT = OLD_CUBE_COLUMNS * SQUARE - 1, BOTTOM = OLD_CUBE_ROWS * SQUARE - 1;
+		if (const int left = x - FRAME, top = y - FRAME; left <= RIGHT && top <= BOTTOM && (left == 0 || top == 0 || left == RIGHT || top == BOTTOM)) return GOLD;
 		if (column == SQUARE - 1 || row == SQUARE - 1) return LINE;
 		return column == 0 || row == 0 ? BLACK : SQUARE_LIGHT;
 	}

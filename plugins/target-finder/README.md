@@ -112,7 +112,9 @@ the game saves:
    date, beside the saved characters.
 2. Close Diablo and open it again. The cube is now larger for all characters.
 
-The cube still needs exactly the ingredients of a recipe to work, so take out the gems and runes that you only keep there.
+Put the ingredients of a recipe in the 3 x 4 squares with a gold line, and press the button of the cube. It uses only the items
+that are completely inside of them. The other squares are for the gems, runes and other items that you only keep, and the
+recipes leave them alone. If the gold squares have no recipe, the cube tries all of its items together, like the original one.
 
 Items in the new places could be lost if the game loads the character with the small cube. So the plugin remembers who has
 items there, and the switch does not go off before those places are empty. Without the plugin nothing protects them: turn the
@@ -241,7 +243,9 @@ that the game sends when you choose a skill.
 
 For the stamina, the call that takes stamina at each step of a run goes through the plugin, which passes on only a part. For
 the cube, the plugin changes the size in the table of `inventory.txt` right after the game loads it, in memory only, and draws
-its own picture of the squares over the panel. If another mod already changed one of these places, that part stays off. PlugY also changes
+its own picture of the squares over the panel. If another mod already changed one of these places, that part stays off. When you
+press the button of the cube, the items outside of the gold squares get another page number for the game while it looks for
+a recipe and takes the ingredients, so it does not see them. PlugY also changes
 how the game loads that table, and stops the game if another mod was there first, so the plugin uses other places.
 
 D2GL draws dark boxes and texts after all lines. So the box behind the menu has holes where lines paint an icon or a frame.

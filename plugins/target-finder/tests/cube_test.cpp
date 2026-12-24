@@ -59,6 +59,31 @@ static void TestPlaces() {
 	CHECK(ChangeName(L"Ana", L"Ana", false).empty() && ChangeName(names, L"", true) == names);
 }
 
+static void TestIngredients() {
+	Unit        gem {}, rune {}, spear {}, armor {};
+	Unit*       squares[70] {};
+	ItemGrid    grids[6] {};
+	Inventory   inventory {};
+	Ingredients ingredients;
+	inventory.grids = grids, inventory.gridCount = 6;
+	CHECK(!ingredients.Read(nullptr) && !ingredients.Read(&inventory));
+	grids[5].width = 10, grids[5].height = 7, grids[5].items = squares;
+	const auto put = [&](Unit& item, int x, int y, int width, int height) {
+		for (int row = y; row < y + height; ++row)
+			for (int column = x; column < x + width; ++column) squares[row * 10 + column] = &item;
+	};
+	CHECK(!ingredients.Read(&inventory));
+	put(gem, 2, 3, 1, 1);
+	CHECK(!ingredients.Read(&inventory) && ingredients.Contains(&gem));  // nothing else, like the original game
+	put(rune, 3, 0, 1, 1);
+	put(armor, 0, 0, 2, 3);
+	CHECK(ingredients.Read(&inventory) && ingredients.Contains(&gem) && ingredients.Contains(&armor) && !ingredients.Contains(&rune));
+	put(spear, 2, 1, 2, 2);  // only half inside
+	CHECK(ingredients.Read(&inventory) && !ingredients.Contains(&spear) && ingredients.Contains(&gem));
+	std::fill(std::begin(squares), std::end(squares), nullptr);
+	CHECK(!ingredients.Read(&inventory) && !ingredients.Contains(&gem));
+}
+
 static void TestBackup() {
 	const std::wstring saves = L"build\\cube test\\";
 	_wsystem((L"rmdir /s /q \"" + saves + L"\" 2>nul").c_str());
@@ -138,6 +163,7 @@ static void TestStamina() {
 int main() {
 	TestTable();
 	TestPlaces();
+	TestIngredients();
 	TestBackup();
 	TestSaveSize();
 	TestPanel();
