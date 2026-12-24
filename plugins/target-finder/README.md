@@ -6,10 +6,10 @@ It reveals the whole automap of the area where you are, with its exits, waypoint
 It also lets you pick a target in that area, or an important area of the act, and follow an arrow to it.
 It organizes your potions: it fills the belt, picks up the ones you need, and does not let you waste them.
 It also picks up gold, organizes the backpack, and says which items to wear, put in the cube, keep or sell.
-A Christmas theme covers the outdoor areas with snow.
+A Christmas theme brings snow, lights and Santa hats.
 
 Revealing the map, the arrow, the routes to other areas, the way on foot, the potions, the gold, the backpack and the
-item hints work in the running game. The marked points and the new snow on the ground pass their tests with a fake game, but have
+item hints work in the running game. The marked points and the Santa hats pass their tests with a fake game, but have
 not been tested in a running game yet. The same goes for the icons of waypoints that the parchment map used to hide.
 
 ## Install
@@ -98,14 +98,15 @@ It compares a weapon only with one of the same kind. Potions, scrolls, keys and 
 
 ### Christmas theme
 
-Snow falls in the outdoor areas and lies in patches on their ground, roofs and trees. Between the patches, the ground keeps its
-colors, and bridges and paved ground get less snow. A string of lights hangs at the top of the screen, and snow lies on the
-bar at the bottom. Water, walls, caves and dungeons stay as they are.
+Snow falls in the outdoor areas and lies on the ends of leaves and on roofs. A string of lights hangs at the top of the screen,
+and snow lies on the bar at the bottom. The ground stays as it is.
 
-`ground=35` in the section `[christmas]` of `target-finder.ini` is the part of the ground with snow, from 0 to 100.
+Half of the monsters and townspeople that look human wear a Santa hat, and some of them carry a weapon in the colors of a
+candy cane. `hats=50` in the section `[christmas]` of `target-finder.ini` says how many of 100 wear one. Animals, demons and
+the dead have no hats. With the perspective of the 3D renderers on, nobody has one.
 
-`enabled=0` in the section `[christmas]` of `target-finder.ini` turns the theme off. Ctrl + F10 turns it on or off during the
-game, but the game keeps the ground that it has already loaded until you restart it.
+`enabled=0` in the same section turns the theme off. Ctrl + F10 turns it on or off during the
+game, but the game keeps the trees that it has already loaded until you restart it.
 
 ### Settings
 
@@ -124,8 +125,11 @@ On the automap, the game keeps one floor icon for each place. The [parchment map
 ground too, and that hid the waypoints, bridges and other floor icons on top of it. One changed call lets them take the place
 of the ground.
 
-The snow on the ground needs no files either. When the game loads the pixels of a tile, one more changed call covers the
-parts that stand out with the nearest light colors of the palette of that act. What is smooth, such as water, stays as it is.
+The snow on the trees needs no files either. When the game loads the pixels of a tile, one more changed call covers the parts
+that stand out with the nearest light colors of the palette of that act.
+
+The game draws a monster in parts, such as the head, the body and the weapon. One more changed call looks for the head in the
+picture that the game has just drawn, and draws the hat there. So the hat follows the animation, and walls in front hide it.
 
 To move or pick up an item, it sends the same command as your click, so the game applies its own rules.
 

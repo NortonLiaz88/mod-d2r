@@ -1,5 +1,5 @@
 #pragma once
-// The Christmas theme: falling snow, blinking lights, and snow on the ground of the outdoor areas.
+// The Christmas theme: falling snow, blinking lights, and snow on the trees and roofs of the outdoor areas.
 #include "game.h"
 
 #include <algorithm>
@@ -138,7 +138,7 @@ inline auto MakeSnowColors(const uint8_t (&palette)[768]) -> SnowColors {
 		colors.water[i]    = blue > red * 1.35 + 8 && blue >= green;
 		for (int level = 0; level < SNOW_LEVELS; ++level) {
 			const double amount = static_cast<double>(level) / (SNOW_LEVELS - 1), part = 0.88 * amount;
-			const double white = std::min(250.0, 180 + light * 1.3);  // the light and dark parts of the ground still show
+			const double white = std::min(250.0, 180 + light * 1.3);  // the light and dark parts of the picture still show
 			// Thin snow is blue like a shadow, and thick snow is white.
 			const auto mix = [&](double color, double thin, double thick) { return color + (thin + (thick - thin) * amount - color) * part; };
 			colors.covered[level][i] = level == 0 || colors.water[i] ? static_cast<uint8_t>(i) : nearest(mix(red, 95, white - 14), mix(green, 108, white - 8), mix(blue, 130, white));
@@ -198,56 +198,14 @@ private:
 	auto Index(int x, int y) const -> size_t { return static_cast<size_t>(y) * (m_width + 1) + x; }
 };
 
-// How deep the snow is on each pixel of a floor tile, from 0 to 1. The pattern goes on in the next tile, so no edge shows.
-// Away from the edges, each tile differs a little from the others.
-class SnowDrifts {
-public:
-	SnowDrifts() {
-		for (int y = 0; y < HEIGHT; ++y)
-			for (int x = 0; x < WIDTH; ++x) {
-				const double u = TURN * (static_cast<double>(x) / WIDTH + static_cast<double>(y) / HEIGHT);  // along the two sides of the tile
-				const double v = TURN * (static_cast<double>(y) / HEIGHT - static_cast<double>(x) / WIDTH);
-				m_common[y][x] = static_cast<float>(0.5 * std::sin(u + 1.3 * std::sin(v + 0.7)) + 0.4 * std::sin(v + 1.1 * std::sin(u + 2.1))
-					+ 0.3 * std::sin(2 * u - 3 * v + 4.0) + 0.25 * std::sin(5 * v + 2 * u + 1.0) + 0.2 * std::sin(6 * u + std::sin(4 * v)));
-				const double middle = std::pow(std::cos(u / 2) * std::cos(v / 2), 2);  // 0 at the edges
-				m_middle[y][x]      = static_cast<float>(middle);
-				m_across[y][x]      = static_cast<float>(middle * std::sin(u + v / 2));
-			}
-		for (uint32_t tile = 1; tile <= 40; ++tile)
-			for (int i = 0; i < 250; ++i) {
-				const uint32_t place = Scatter(tile * 1000 + i);
-				m_levels.push_back(Wave(place % WIDTH, place / WIDTH % HEIGHT, Scatter(tile)));
-			}
-		std::sort(m_levels.begin(), m_levels.end());
-	}
-	// `ground` is the part of the ground with snow, from 0 to 1. The rest has none.
-	// The height of what lies on the ground, from -2 to 2, makes the edges of the patches uneven.
-	auto At(int x, int y, uint32_t random, double ground, double height = 0) const -> double {
-		if (ground <= 0) return 0;
-		const double level = m_levels[std::min<size_t>(static_cast<size_t>((1 - ground) * m_levels.size()), m_levels.size() - 1)];
-		return std::clamp((Wave(x, y, random) + 0.3 * height - level) / 0.9, 0.0, 1.0);
-	}
+inline auto IsPlantTileSet(const std::string& name) -> bool {
+	constexpr const char* WORDS[] = { "tree", "palm", "shrub", "scrub", "plant", "prickly" };
+	return std::any_of(std::begin(WORDS), std::end(WORDS), [&](const char* word) { return name.find(word, name.rfind('/') + 1) != std::string::npos; });
+}
 
-private:
-	static constexpr int    WIDTH = 160, HEIGHT = 80;
-	static constexpr double TURN = 6.283185307179586;
-	float                   m_common[HEIGHT][WIDTH], m_middle[HEIGHT][WIDTH], m_across[HEIGHT][WIDTH];
-	std::vector<double>     m_levels;  // a sample of the pattern, in order: it tells which level a part of the ground exceeds
-
-	auto Wave(int x, int y, uint32_t random) const -> double {
-		x = Remainder(x, WIDTH), y = Remainder(y, HEIGHT);
-		const double first = (random & 0xFF) / 127.5 - 1, second = (random >> 8 & 0xFF) / 127.5 - 1;
-		return m_common[y][x] + (0.3 + 1.8 * first) * m_middle[y][x] + 2 * second * m_across[y][x];
-	}
-};
-
-// Snow lies on the parts of a tile that stand out from what is around them, such as blades of grass and the edges of planks
-// and stones. The gaps between them keep their colors, and so does what is smooth, such as water.
-inline void CoverTile(d2::Tile& tile, const SnowColors& colors, double ground) {
+// Snow lies on the parts of a picture that stand out from what is around them, such as the ends of leaves. The rest keeps its colors.
+inline void CoverTile(d2::Tile& tile, const SnowColors& colors) {
 	constexpr int RADIUS = 5, MAX_SIZE = 2048;
-	const bool    tree   = tile.orientation == d2::TILE_TREE;
-	if (!tree && tile.orientation != d2::TILE_FLOOR && tile.orientation != d2::TILE_ROOF) return;
-	if (tile.material & d2::MATERIAL_LAVA) return;
 	int left = INT_MAX, top = INT_MAX, right = INT_MIN, bottom = INT_MIN;
 	ForEachPixel(tile, [&](int x, int y, uint8_t) { left = std::min(left, x), right = std::max(right, x + 1), top = std::min(top, y), bottom = std::max(bottom, y + 1); });
 	if (left >= right || right - left > MAX_SIZE || bottom - top > MAX_SIZE) return;
@@ -264,36 +222,36 @@ inline void CoverTile(d2::Tile& tile, const SnowColors& colors, double ground) {
 		const double average = mean(x, y, radius);
 		return std::sqrt(std::max(0.0, squares.Around(x, y, radius) / count.Around(x, y, radius) - average * average));
 	};
-	const double smooth = tile.material & d2::MATERIAL_WATER ? 2.0 : 1.0;  // water has small waves
-	static const SnowDrifts drifts;
-	uint32_t seed = 0;
-	ForEachPixel(tile, [&](int, int, uint8_t color) { seed = seed * 31 + color; });
-	seed = Scatter(seed);
 	ForEachPixel(tile, [&](int x, int y, uint8_t& color) {
-		const int tileX = x, tileY = y;
 		x -= left, y -= top;
-		const double wide   = roughness(x, y, RADIUS), detail = std::min(wide, 1.5 * roughness(x, y, 2));  // the narrow one finds the edge of the water
-		const double height = std::clamp((mean(x, y, 1) - mean(x, y, RADIUS)) / (wide * 0.6 + 1), -2.0, 2.0);
-		const double drift  = drifts.At(tileX, tileY, seed, ground, height);
-		// Trees, and things with strong lines such as bridges and paved ground, keep more of their color.
-		const double plain  = 1 - 0.5 * std::clamp((wide - 5) / 6, 0.0, 1.0);
-		const double depth  = tree ? 0.4 * height - 0.05 : drift * (0.78 * plain + 0.14 * height);
-		const double amount = std::clamp(depth, 0.0, 1.0) * std::clamp((detail - smooth) / 2, 0.0, 1.0);
+		const double wide   = roughness(x, y, RADIUS), detail = std::min(wide, 1.5 * roughness(x, y, 2));
+		const double height = (mean(x, y, 1) - mean(x, y, RADIUS)) / (wide * 0.6 + 1);
+		const double amount = std::clamp(0.5 * height - 0.05, 0.0, 1.0) * std::clamp((detail - 1) / 2, 0.0, 1.0);
 		color = colors.covered[std::lround(amount * (SNOW_LEVELS - 1))][color];
 	});
 }
 
+inline auto ReadPalette(const d2::TileApi& game, const std::string& name, uint8_t (&palette)[768]) -> bool {
+	const auto path = "data\\global\\palette\\" + name + "\\pal.dat";
+	void*      file = nullptr;
+	if (!game.openFile(0, path.c_str(), &file, 1) || !file) return false;
+	game.readFile(0, file, palette, sizeof(palette));  // stops the game if the file is shorter
+	game.closeFile(0, file);
+	return true;
+}
+
 class ChristmasTheme {
 public:
-	bool   enabled = true;
-	double ground  = 0.35;  // the part of the ground with snow
+	bool enabled = true;
 
 	// Call it after the game loads the pixels of a tile.
 	void OnTileLoaded(const d2::TileApi& game, d2::Tile* tile) {
 		if (!enabled || !tile) return;
 		const auto name = TileSetName(tile->path);
 		if (!IsOutdoorTileSet(name)) return;
-		if (const auto* colors = GetColors(game, PaletteName(name))) CoverTile(*tile, *colors, ground);
+		const bool plant = IsPlantTileSet(name) && tile->orientation != d2::TILE_FLOOR && tile->orientation != d2::TILE_SHADOW;
+		if (!plant && tile->orientation != d2::TILE_TREE && tile->orientation != d2::TILE_ROOF) return;
+		if (const auto* colors = GetColors(game, PaletteName(name))) CoverTile(*tile, *colors);
 	}
 
 	static void Draw(const d2::DrawApi& draw, bool outdoors, uint32_t now) {
@@ -315,15 +273,9 @@ private:
 		const auto [found, isNew] = m_colors.try_emplace(palette);
 		auto& entry               = found->second;
 		if (isNew) {
-			const auto path = "data\\global\\palette\\" + palette + "\\pal.dat";
-			void*      file = nullptr;
-			uint8_t    bytes[768];
-			if (game.openFile(0, path.c_str(), &file, 1) && file) {
-				game.readFile(0, file, bytes, sizeof(bytes));  // stops the game if the file is shorter
-				game.closeFile(0, file);
-				entry.colors = MakeSnowColors(bytes);
-				entry.ready  = true;
-			}
+			uint8_t bytes[768];
+			entry.ready = ReadPalette(game, palette, bytes);
+			if (entry.ready) entry.colors = MakeSnowColors(bytes);
 		}
 		return entry.ready ? &entry.colors : nullptr;
 	}

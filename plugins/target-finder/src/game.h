@@ -259,9 +259,7 @@ struct TileBlock {  // a part of the picture of a tile
 };
 
 struct Tile {
-	uint8_t     unknown0[6];
-	uint16_t    material;  // what it is made of
-	uint8_t     unknown8[0xC];
+	uint8_t     unknown0[0x14];
 	int32_t     orientation;  // what kind of tile it is
 	uint8_t     unknown18[0x34];
 	int32_t     dataSize;  // of the blocks and their data together
@@ -273,10 +271,9 @@ struct Tile {
 #pragma pack(pop)
 
 static_assert(sizeof(TileBlock) == 0x14 && offsetof(TileBlock, format) == 8 && offsetof(TileBlock, data) == 0x10);
-static_assert(offsetof(Tile, material) == 6 && offsetof(Tile, orientation) == 0x14 && offsetof(Tile, dataSize) == 0x4C && offsetof(Tile, blocks) == 0x54 && sizeof(Tile) == 0x60);
+static_assert(offsetof(Tile, orientation) == 0x14 && offsetof(Tile, dataSize) == 0x4C && offsetof(Tile, blocks) == 0x54 && sizeof(Tile) == 0x60);
 
-constexpr int32_t  TILE_FLOOR = 0, TILE_TREE = 14, TILE_ROOF = 15;  // Tile::orientation
-constexpr uint16_t MATERIAL_WATER = 2, MATERIAL_LAVA = 0x100;       // bits of Tile::material
+constexpr int32_t  TILE_FLOOR = 0, TILE_SHADOW = 13, TILE_TREE = 14, TILE_ROOF = 15;  // Tile::orientation
 constexpr uint16_t TILE_BLOCK_DIAMOND = 1;                          // TileBlock::format of a floor
 constexpr size_t   MAX_TILE_PATH      = 260;
 constexpr size_t   LEVEL_INSIDE_FIELD = 8;  // the IsInside column of a loaded levels.txt row, one byte
@@ -288,6 +285,30 @@ struct TileApi {
 	void(__fastcall* readFile)(int, void* file, void* data, int size);
 	void(__fastcall* closeFile)(int, void* file);
 };
+
+struct Picture {  // one frame of an animation, ready to draw
+	uint32_t flags;
+	int32_t  width, height;
+	int32_t  x, y;  // from the point where it is drawn to its left side and its last row
+	uint32_t unknown14[3];
+	uint8_t  data[1];
+};
+
+struct PictureRequest {  // the game fills it to draw one part of a unit
+	uint32_t frame;
+	uint8_t  unknown4;
+	uint8_t  component;
+	uint8_t  unknown6[0x36];
+	Picture* picture;  // set while the game draws it
+	uint32_t direction;
+	uint32_t unknown44;
+};
+
+static_assert(offsetof(Picture, data) == 0x20 && offsetof(PictureRequest, component) == 5 && offsetof(PictureRequest, picture) == 0x3C);
+static_assert(sizeof(PictureRequest) == 0x48);
+
+constexpr int     DRAW_NORMAL = 5, DRAW_SELECTED = 7;  // other modes are for ghosts
+constexpr uint8_t COMPONENT_HEAD = 0, COMPONENT_BODY = 1, COMPONENT_RIGHT_HAND = 5, COMPONENT_LEFT_HAND = 6;
 
 struct QuestLog {
 	const uint8_t* flags;
@@ -372,6 +393,8 @@ constexpr Check CHECKS[] = {
 	{ 0x04DCD0, { 0xA0, 0x0C, 0x06, 0x7A, 0x00, 0xC3, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC } },
 	{ 0x057037, { 0xE8, 0x34, 0xC4, 0xFF, 0xFF, 0x39, 0x1D, 0xD0, 0x27, 0x7A, 0x00, 0x74 } },
 	{ 0x057E00, { 0xE8, 0xFB, 0xFC, 0xFF, 0xFF, 0x5B, 0x8B, 0xE5, 0x5D, 0xC2, 0x04, 0x00 } },
+	{ 0x0713EB, { 0xE8, 0x90, 0x50, 0x08, 0x00, 0x8B, 0x4D, 0xC0, 0x8B, 0x45, 0xD4, 0x0F } },
+	{ 0x0F6480, { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x1C, 0x8B, 0x4D, 0x18, 0x8B, 0x55, 0x14 } },
 	{ 0x1FDF37, { 0xE8, 0x84, 0xC5, 0x00, 0x00, 0xB8, 0x01, 0x00, 0x00, 0x00, 0x5E, 0x5D } },
 	{ 0x20A4C0, { 0x55, 0x8B, 0xEC, 0x8B, 0x4D, 0x08, 0x85, 0xC9, 0x75, 0x1F, 0x68, 0xC9 } },
 	{ 0x116E46, { 0x55, 0x8B, 0xEC, 0x56, 0x8B, 0xF2, 0x8B, 0x55, 0x08, 0x8B, 0xCE, 0xE8 } },
@@ -389,6 +412,9 @@ constexpr uint32_t DRAW_CALL_TARGET     = 0x055510;
 constexpr uint32_t PANEL_DRAW_CALL        = 0x057037;  // a call made in each frame after the inventory
 constexpr uint32_t PANEL_DRAW_CALL_TARGET = 0x053470;
 constexpr uint32_t TILE_ICON_CALL         = 0x057E00;  // the call of addCell for the icon of a floor or wall tile
+constexpr uint32_t PART_DRAW_CALL         = 0x0713EB;  // the call that draws one part of a unit, with the unit in esi
+constexpr uint32_t PART_DRAW_CALL_TARGET  = 0x0F6480;
+constexpr uint32_t PERSPECTIVE            = 0x32DA48;  // two numbers: the player wants it, and the renderer can do it
 constexpr uint32_t TILE_LOADED_CALL       = 0x1FDF37;  // the call of finishTile, after the game reads a tile
 // Two calls of isBusy, made just before the game uses an item. When it returns 1, the game does nothing.
 constexpr uint32_t USE_FROM_BELT_CALL     = 0x098B3B;  // here ebx is not 0 when the item is for the mercenary

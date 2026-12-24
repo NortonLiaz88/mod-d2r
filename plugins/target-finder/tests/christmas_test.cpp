@@ -106,9 +106,9 @@ static void TestTiles() {
 	tile.dataSize = sizeof(data), tile.blockCount = 2, tile.blocks = data.blocks, tile.path = "DATA\\GLOBAL\\TILES\\Act1/Town/Floor.dt1";
 
 	ChristmasTheme theme;
-	theme.ground = 0.8;
-	const auto measure = [&] {  // the change of the mean light
+	const auto measure = [&](int32_t orientation, const char* path) {  // the change of the mean light
 		fill();
+		tile.orientation = orientation, tile.path = path;
 		const Data before = data;
 		theme.OnTileLoaded(game, &tile);
 		double change = 0;
@@ -117,19 +117,18 @@ static void TestTiles() {
 		for (const int i : { 0, 1, 4, 5, 6, 7, 9, 10, 11, 12 }) CHECK(data.rows[i] == before.rows[i]);  // the numbers between the pixels
 		return change / 256;
 	};
-	const double ground = measure();
-	CHECK(ground > 5 && ground < 130);
-	theme.OnTileLoaded(game, &tile);
+	constexpr const char* GROUND = "DATA\\GLOBAL\\TILES\\Act1/Town/Floor.dt1";
+	constexpr const char* PLANTS = "DATA\\GLOBAL\\TILES\\Act1/Town/Trees.dt1";
+	const double trees = measure(TILE_TREE, GROUND);
+	CHECK(trees > 1 && trees < 60);  // only the parts that stand out
+	CHECK(measure(TILE_ROOF, GROUND) == trees && measure(1, PLANTS) == trees);
+	CHECK(measure(TILE_FLOOR, GROUND) == 0 && measure(TILE_FLOOR, PLANTS) == 0 && measure(TILE_SHADOW, PLANTS) == 0);
 	CHECK(g_opened == 1 && g_closed == 1);
-	tile.orientation = TILE_TREE;
-	const double trees = measure();
-	CHECK(trees > 1 && trees < ground);  // only the light parts of a tree
 
 	const auto unchanged = [&](auto change) {
 		fill();
-		tile.orientation = TILE_FLOOR, tile.material = 0, tile.dataSize = sizeof(data), tile.blockCount = 2, tile.path = "DATA\\GLOBAL\\TILES\\Act1/Town/Floor.dt1", tile.blocks = data.blocks;
+		tile.orientation = TILE_TREE, tile.dataSize = sizeof(data), tile.blockCount = 2, tile.path = "DATA\\GLOBAL\\TILES\\Act1/Town/Floor.dt1", tile.blocks = data.blocks;
 		ChristmasTheme other;
-		other.ground = 0.8;
 		change(other);
 		const Data before = data;
 		other.OnTileLoaded(game, &tile);
@@ -138,8 +137,6 @@ static void TestTiles() {
 	CHECK(!unchanged([](ChristmasTheme&) {}));
 	CHECK(unchanged([](ChristmasTheme& other) { other.enabled = false; }));
 	CHECK(unchanged([&](ChristmasTheme&) { tile.orientation = 1; }));  // a wall
-	CHECK(unchanged([&](ChristmasTheme&) { tile.material = MATERIAL_LAVA; }));
-	CHECK(unchanged([&](ChristmasTheme&) { std::fill(std::begin(data.diamond), std::end(data.diamond), static_cast<uint8_t>(DARK)), data.blocks[1].size = 0; }));  // still water that is not blue
 	CHECK(unchanged([&](ChristmasTheme&) { tile.path = "DATA\\GLOBAL\\TILES\\Act1/Crypt/Floor.dt1"; }));
 	CHECK(unchanged([&](ChristmasTheme&) { tile.dataSize = 20; }));
 	CHECK(unchanged([&](ChristmasTheme&) { tile.blockCount = 0; }));
@@ -153,24 +150,6 @@ static void TestTiles() {
 	data.rows[12] = GREEN, data.rows[10] = 200, data.blocks[1].size = 12;
 	theme.OnTileLoaded(game, &tile);
 	CHECK(data.rows[12] == GREEN);
-}
-
-// The snow must go on from one floor tile to the next. A step to the next tile is 80 pixels to the side and 40 down.
-static void TestDrifts() {
-	const SnowDrifts drifts;
-	double           edges = 0, inside = 0;
-	for (int x = 2; x < 78; x += 2) {
-		// The upper left side of a tile, from (0, 40) to (80, 0), touches the lower right side of its neighbor.
-		const int y = 40 - x / 2;
-		edges       = std::max(edges, std::abs(drifts.At(x, y, 0x1234, 0.5) - drifts.At(x + 80, y + 40, 0xFEDC, 0.5)));
-		inside      = std::max(inside, std::abs(drifts.At(80, 20 + x / 2, 0, 0.5) - drifts.At(80, 20 + x / 2, 0xFFFF, 0.5)));
-	}
-	CHECK(edges < 0.02 && inside > 0.3);
-	for (const int percent : { 0, 10, 35, 60, 100 }) {
-		int covered = 0;
-		for (int i = 0; i < 20000; ++i) covered += drifts.At(static_cast<int>(Scatter(i + 1) % 160), static_cast<int>(Scatter(i + 7777777) % 80), Scatter(i % 100 + 500), percent / 100.0) > 0;
-		CHECK(std::abs(covered / 200.0 - percent) < 5);
-	}
 }
 
 static void TestSpeed() {
@@ -187,16 +166,15 @@ static void TestSpeed() {
 	}
 	Tile tile {};
 	tile.dataSize = sizeof(data), tile.blockCount = 25, tile.blocks = data.blocks;
-	CoverTile(tile, colors, 0.35);
+	CoverTile(tile, colors);
 	const auto start = GetTickCount();
-	for (int i = 0; i < 200; ++i) CoverTile(tile, colors, 0.35);
-	printf("christmas: %.2f ms for a floor tile\n", (GetTickCount() - start) / 200.0);
+	for (int i = 0; i < 200; ++i) CoverTile(tile, colors);
+	printf("christmas: %.2f ms for a tile\n", (GetTickCount() - start) / 200.0);
 }
 
 int main(int count, char** arguments) {
 	TestNames();
 	TestTiles();
-	TestDrifts();
 	TestSpeed();
 	TestDrawing(count > 1 ? arguments[1] : nullptr);
 	puts(g_failures == 0 ? "christmas: all tests passed" : "christmas: tests failed");
